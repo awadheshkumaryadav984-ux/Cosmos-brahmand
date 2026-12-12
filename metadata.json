@@ -1,0 +1,6 @@
+{
+  "name": "COSMOVERSE",
+  "description": "An interactive 3D space exploration simulator, astronomy learning academy, NASA discovery center, AI astronomy assistant, and 3D universe creation studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
