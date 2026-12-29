@@ -74,6 +74,14 @@ export function createSpaceRenderer(
   container.innerHTML = '';
   container.appendChild(renderer.domElement);
 
+  renderer.domElement.addEventListener(
+    'webglcontextlost',
+    (ev) => {
+      ev.preventDefault();
+    },
+    false
+  );
+
   return { renderer, isSoftwareGl, qualitySettings: q };
 }
 

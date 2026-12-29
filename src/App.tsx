@@ -9,17 +9,15 @@ import { CosmoverseProvider, useCosmoverse } from './context/CosmoverseContext';
 import { TopNavBar } from './components/TopNavBar';
 import { WarpTransitOverlay } from './components/WarpTransitOverlay';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
+import { AuthSyncModal } from './components/AuthSyncModal';
 import { SpaceshipBridge } from './components/SpaceshipBridge';
-import { JourneyMode } from './components/JourneyMode';
 import { CosmoAssistant } from './components/CosmoAssistant';
-import { SpaceAcademy } from './components/SpaceAcademy';
-import { SpaceMissions } from './components/SpaceMissions';
-import { MissionDesigner } from './components/MissionDesigner';
-import { SpaceDiscoveryCenter } from './components/SpaceDiscoveryCenter';
-import { MyUniverseLibrary } from './components/MyUniverseLibrary';
-import { AstronautProfile } from './components/AstronautProfile';
 import { OfflineIndicator } from './components/PWAInstallButton';
 
+// Code-split heavy 3D & data decks so initial load stays fast and responsive
+const JourneyMode = lazy(() =>
+  import('./components/JourneyMode').then((m) => ({ default: m.JourneyMode }))
+);
 const SolarSystemExplorer = lazy(() =>
   import('./components/SolarSystemExplorer').then((m) => ({ default: m.SolarSystemExplorer }))
 );
@@ -34,6 +32,24 @@ const CosmicCreationStudio = lazy(() =>
 );
 const SurfaceExplorer = lazy(() =>
   import('./components/SurfaceExplorer').then((m) => ({ default: m.SurfaceExplorer }))
+);
+const SpaceAcademy = lazy(() =>
+  import('./components/SpaceAcademy').then((m) => ({ default: m.SpaceAcademy }))
+);
+const SpaceMissions = lazy(() =>
+  import('./components/SpaceMissions').then((m) => ({ default: m.SpaceMissions }))
+);
+const MissionDesigner = lazy(() =>
+  import('./components/MissionDesigner').then((m) => ({ default: m.MissionDesigner }))
+);
+const SpaceDiscoveryCenter = lazy(() =>
+  import('./components/SpaceDiscoveryCenter').then((m) => ({ default: m.SpaceDiscoveryCenter }))
+);
+const MyUniverseLibrary = lazy(() =>
+  import('./components/MyUniverseLibrary').then((m) => ({ default: m.MyUniverseLibrary }))
+);
+const AstronautProfile = lazy(() =>
+  import('./components/AstronautProfile').then((m) => ({ default: m.AstronautProfile }))
 );
 
 interface ErrorBoundaryState {
@@ -153,16 +169,13 @@ const CosmoverseShell: React.FC = () => {
           key={activeDestination}
           onReset={() => navigateTo('bridge', { skipTransit: true })}
         >
-          {isImmersiveJourney ? (
-            <JourneyMode />
-          ) : (
-            <Suspense fallback={<DeckFallback />}>{renderActiveDeck()}</Suspense>
-          )}
+          <Suspense fallback={<DeckFallback />}>{renderActiveDeck()}</Suspense>
         </ModuleErrorBoundary>
       </main>
 
       <WarpTransitOverlay />
       <GlobalSearchModal />
+      <AuthSyncModal />
       <OfflineIndicator />
       {activeDestination !== 'cosmo' && <CosmoAssistant mode="drawer" />}
 

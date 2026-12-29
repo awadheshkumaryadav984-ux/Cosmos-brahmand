@@ -1,20 +1,70 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { CheckCircle2, ArrowRight, Award, Compass, Rocket } from 'lucide-react';
 import { getAstronautRank, SPACE_MISSIONS } from '../data/academyAndMissionsData';
 import { useCosmoverse } from '../context/CosmoverseContext';
 
-const DAILY_CHALLENGE = {
-  question: 'Which planet in our Solar System rotates on its side at an axial tilt of ~97.8 degrees, causing 42-year polar summers?',
-  options: ['Saturn', 'Uranus', 'Neptune', 'Venus'],
-  correctIndex: 1,
-  explanation: 'Uranus is tilted 97.77° relative to its orbital plane, likely due to a giant proto-planetary collision early in Solar System history.',
-};
+const DAILY_CHALLENGE_BANK = [
+  {
+    question: 'Which planet in our Solar System rotates on its side at an axial tilt of ~97.8 degrees, causing 42-year polar summers?',
+    options: ['Saturn', 'Uranus', 'Neptune', 'Venus'],
+    correctIndex: 1,
+    explanation: 'Uranus is tilted 97.77° relative to its orbital plane, likely due to a giant proto-planetary collision early in Solar System history.',
+  },
+  {
+    question: 'Which space agency achieved the first-ever soft landing near the Moon’s south pole with Chandrayaan-3 in August 2023?',
+    options: ['NASA', 'ISRO', 'CNSA', 'JAXA'],
+    correctIndex: 1,
+    explanation: 'ISRO’s Vikram lander and Pragyan rover touched down near 69.37°S, detecting sulfur and steep lunar topsoil temperature drops.',
+  },
+  {
+    question: 'Which historic spacecraft series returned the only surface photographs and audio recordings ever taken from the surface of Venus?',
+    options: ['Mariner (NASA)', 'Venera (Soviet / Roscosmos heritage)', 'Akatsuki (JAXA)', 'Pioneer Venus'],
+    correctIndex: 1,
+    explanation: 'Venera 7–14 endured ~90 bar pressure and ~465°C heat on Venus to capture color panoramas and atmospheric audio.',
+  },
+  {
+    question: 'Which mission brought back the first soil samples from the far side of the Moon in 2024?',
+    options: ['Artemis I', 'Chang’e-6 (CNSA)', 'SLIM (JAXA)', 'Luna 24'],
+    correctIndex: 1,
+    explanation: 'China’s Chang’e-6 collected ~1.935 kg of samples from the South Pole–Aitken Basin using the Queqiao-2 relay satellite.',
+  },
+  {
+    question: 'Where is ISRO’s Aditya-L1 solar observatory stationed to continuously monitor the Sun?',
+    options: ['Geostationary Earth Orbit', 'Sun–Earth L1 Lagrange point', 'Low Lunar Orbit', 'Sun–Mars L2 point'],
+    correctIndex: 1,
+    explanation: 'Positioned ~1.5 million km from Earth at the Sun–Earth L1 halo orbit, Aditya-L1 observes the Sun without eclipses.',
+  },
+  {
+    question: 'Which ESA mission achieved the first soft landing of a probe (Philae) onto a comet nucleus?',
+    options: ['Gaia', 'Rosetta (67P/Churyumov–Gerasimenko)', 'Euclid', 'Solar Orbiter'],
+    correctIndex: 1,
+    explanation: 'In November 2014, ESA’s Rosetta spacecraft deployed the Philae lander onto comet 67P.',
+  },
+  {
+    question: 'Which JAXA mission became famous as the "Moon Sniper" for achieving a ~55-meter pinpoint lunar landing in January 2024?',
+    options: ['Hayabusa2', 'SLIM', 'Kaguya', 'XRISM'],
+    correctIndex: 1,
+    explanation: 'SLIM demonstrated vision-based precision navigation far tighter than traditional multi-kilometer landing ellipses.',
+  },
+  {
+    question: 'What physical boundary around a black hole marks the point where escape velocity equals the speed of light?',
+    options: ['Roche limit', 'Event horizon', 'Oort cloud', 'Chandrasekhar limit'],
+    correctIndex: 1,
+    explanation: 'Inside the event horizon (Schwarzschild radius for a non-rotating black hole), all future light cones point inward.',
+  },
+];
 
 export const SpaceMissions: React.FC = () => {
   const { profile, navigateTo, completeDailyChallenge } = useCosmoverse();
   const { current: rank, next: nextRank } = getAstronautRank(profile.xp);
 
   const today = new Date().toISOString().slice(0, 10);
+  const dailyChallenge = useMemo(() => {
+    const start = new Date(new Date().getFullYear(), 0, 0);
+    const dayOfYear = Math.floor((Date.now() - start.getTime()) / 86_400_000);
+    return DAILY_CHALLENGE_BANK[Math.abs(dayOfYear) % DAILY_CHALLENGE_BANK.length];
+  }, []);
+
   const dailyDone = profile.dailyChallengeCompletedDate === today;
   const [dailyChoice, setDailyChoice] = useState<number | null>(null);
   const [dailyFeedback, setDailyFeedback] = useState<string | null>(null);
@@ -25,17 +75,16 @@ export const SpaceMissions: React.FC = () => {
 
   const handleDailySubmit = () => {
     if (dailyChoice === null) return;
-    if (dailyChoice === DAILY_CHALLENGE.correctIndex) {
+    if (dailyChoice === dailyChallenge.correctIndex) {
       completeDailyChallenge();
-      setDailyFeedback(`Correct! ${DAILY_CHALLENGE.explanation}`);
+      setDailyFeedback(`Correct! ${dailyChallenge.explanation}`);
     } else {
-      setDailyFeedback('Not quite — try inspecting the outer ice giants in Solar System Explorer and guess again!');
+      setDailyFeedback('Not quite — check the Space Discovery Center or ask COSMO for a hint and try again!');
     }
   };
 
   return (
     <div className="mx-auto max-w-[1280px] px-4 py-8 sm:px-6">
-      {/* Header + Astronaut Standing */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-800 pb-6">
         <div>
           <p className="font-mono text-xs uppercase tracking-wider text-cyan-400">
@@ -87,16 +136,17 @@ export const SpaceMissions: React.FC = () => {
           </div>
         </section>
 
-        {/* Daily Exploration Challenge */}
         <section className="rounded-xl border border-slate-800 bg-[#090f1e] p-5">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-mono uppercase tracking-wider text-amber-400">Daily Exploration Challenge</span>
+            <span className="font-mono uppercase tracking-wider text-amber-400">
+              Daily Exploration Challenge · {today}
+            </span>
             <span className="font-mono text-slate-400">{dailyDone ? 'Completed Today' : '+75 XP'}</span>
           </div>
-          <p className="mt-2.5 text-sm font-medium text-white">{DAILY_CHALLENGE.question}</p>
+          <p className="mt-2.5 text-sm font-medium text-white">{dailyChallenge.question}</p>
 
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            {DAILY_CHALLENGE.options.map((opt, idx) => (
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {dailyChallenge.options.map((opt, idx) => (
               <button
                 key={opt}
                 type="button"
@@ -116,7 +166,7 @@ export const SpaceMissions: React.FC = () => {
           <div className="mt-3.5 flex items-center justify-between gap-3">
             {dailyDone ? (
               <p className="text-xs text-emerald-300">
-                Daily challenge complete. {DAILY_CHALLENGE.explanation}
+                Daily challenge complete. {dailyChallenge.explanation}
               </p>
             ) : (
               <button

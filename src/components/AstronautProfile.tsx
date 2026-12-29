@@ -8,6 +8,9 @@ import {
   Bookmark,
   Check,
   Pencil,
+  Cloud,
+  FileText,
+  X,
 } from 'lucide-react';
 import { useCosmoverse } from '../context/CosmoverseContext';
 import { ACADEMY_MODULES, getAstronautRank, SPACE_MISSIONS } from '../data/academyAndMissionsData';
@@ -17,10 +20,14 @@ import { PWAInstallButton } from './PWAInstallButton';
 export const AstronautProfile: React.FC = () => {
   const {
     profile,
+    cloudUser,
+    syncStatus,
+    setAuthModalOpen,
     updateCallsign,
     setGraphicsQuality,
     setLearningLevel,
     addJournalEntry,
+    updateJournalEntry,
     deleteJournalEntry,
     toggleSavedDiscovery,
     exportProfileJson,
@@ -37,6 +44,9 @@ export const AstronautProfile: React.FC = () => {
   const [noteTitle, setNoteTitle] = useState('');
   const [noteObject, setNoteObject] = useState('');
   const [noteBody, setNoteBody] = useState('');
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editTitleDraft, setEditTitleDraft] = useState('');
+  const [editBodyDraft, setEditBodyDraft] = useState('');
   const [importMsg, setImportMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -74,6 +84,32 @@ export const AstronautProfile: React.FC = () => {
       setImportMsg(result.ok ? 'Backup successfully restored.' : result.error || 'Import failed.');
     };
     reader.readAsText(file);
+  };
+
+  const handleExportJournalMarkdown = () => {
+    const md = [
+      `# COSMOVERSE Discovery Journal — ${profile.callsign}`,
+      `> Exported ${new Date().toISOString().slice(0, 10)} · ${profile.journal.length} entries`,
+      '',
+      ...profile.journal.flatMap((entry) => [
+        `## ${entry.title}`,
+        `- **Object:** ${entry.objectRef}`,
+        `- **Category:** ${entry.category}`,
+        `- **Date:** ${entry.createdAt.slice(0, 10)}`,
+        '',
+        entry.notes,
+        '',
+        '---',
+        '',
+      ]),
+    ].join('\n');
+    const blob = new Blob([md], { type: 'text/markdown' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `cosmoverse-journal-${profile.callsign.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -133,15 +169,27 @@ export const AstronautProfile: React.FC = () => {
           </div>
         </div>
 
-        {/* Backup Export/Import */}
+        {/* Cloud Sync & Backup Export/Import */}
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setAuthModalOpen(true)}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-medium cursor-pointer ${
+              cloudUser
+                ? 'border-emerald-500/45 bg-emerald-950/30 text-emerald-200'
+                : 'border-cyan-500/45 bg-cyan-950/30 text-cyan-200 hover:bg-cyan-950/55'
+            }`}
+          >
+            <Cloud className="h-3.5 w-3.5" />
+            {cloudUser ? `Cloud: ${syncStatus}` : 'Sign In & Sync'}
+          </button>
           <button
             type="button"
             onClick={handleDownloadBackup}
             className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-cyan-400/60 cursor-pointer"
           >
             <Download className="h-3.5 w-3.5 text-cyan-400" />
-            Export Local Backup
+            Export JSON
           </button>
           <button
             type="button"
@@ -269,10 +317,24 @@ export const AstronautProfile: React.FC = () => {
 
       {/* Personal Discovery Journal */}
       <section className="rounded-xl border border-slate-800 bg-[#090f1e] p-6">
-        <h2 className="font-display text-2xl font-bold text-white">Personal Discovery Journal</h2>
-        <p className="mt-1 text-xs text-slate-400">
-          Record field notes, hypotheses, and reflections about astronomical objects you explore.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-2xl font-bold text-white">Personal Discovery Journal</h2>
+            <p className="mt-1 text-xs text-slate-400">
+              Record, edit, and export field notes, hypotheses, and COSMO AI science briefs.
+            </p>
+          </div>
+          {profile.journal.length > 0 && (
+            <button
+              type="button"
+              onClick={handleExportJournalMarkdown}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-400/60 cursor-pointer"
+            >
+              <FileText className="h-3.5 w-3.5 text-cyan-400" />
+              Export Markdown
+            </button>
+          )}
+        </div>
 
         <form onSubmit={handleAddNote} className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
           <input
@@ -309,27 +371,87 @@ export const AstronautProfile: React.FC = () => {
         </form>
 
         <div className="mt-6 space-y-3">
-          {profile.journal.map((entry) => (
-            <div key={entry.id} className="rounded-lg border border-slate-800 bg-[#060b17] p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="font-mono text-[11px] text-cyan-400">
-                    {entry.objectRef} · {entry.category} · {entry.createdAt.slice(0, 10)}
+          {profile.journal.map((entry) => {
+            const isEditing = editingNoteId === entry.id;
+            return (
+              <div key={entry.id} className="rounded-lg border border-slate-800 bg-[#060b17] p-4">
+                {isEditing ? (
+                  <div className="space-y-2.5 text-xs">
+                    <input
+                      type="text"
+                      value={editTitleDraft}
+                      onChange={(e) => setEditTitleDraft(e.target.value)}
+                      className="w-full rounded border border-cyan-400 bg-[#050811] px-2.5 py-1.5 font-display text-sm text-white focus:outline-none"
+                    />
+                    <textarea
+                      rows={3}
+                      value={editBodyDraft}
+                      onChange={(e) => setEditBodyDraft(e.target.value)}
+                      className="w-full rounded border border-slate-700 bg-[#050811] px-2.5 py-1.5 text-white focus:border-cyan-400 focus:outline-none"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (editTitleDraft.trim() && editBodyDraft.trim()) {
+                            updateJournalEntry(entry.id, {
+                              title: editTitleDraft.trim(),
+                              notes: editBodyDraft.trim(),
+                            });
+                          }
+                          setEditingNoteId(null);
+                        }}
+                        className="inline-flex items-center gap-1 rounded bg-cyan-400 px-3 py-1 font-semibold text-slate-950 cursor-pointer"
+                      >
+                        <Check className="h-3.5 w-3.5" /> Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingNoteId(null)}
+                        className="inline-flex items-center gap-1 rounded border border-slate-700 px-3 py-1 text-slate-300 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" /> Cancel
+                      </button>
+                    </div>
                   </div>
-                  <h3 className="mt-0.5 font-display text-base font-semibold text-white">{entry.title}</h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => deleteJournalEntry(entry.id)}
-                  aria-label="Delete journal entry"
-                  className="rounded p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                ) : (
+                  <>
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="font-mono text-[11px] text-cyan-400">
+                          {entry.objectRef} · {entry.category} · {entry.createdAt.slice(0, 10)}
+                        </div>
+                        <h3 className="mt-0.5 font-display text-base font-semibold text-white">{entry.title}</h3>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingNoteId(entry.id);
+                            setEditTitleDraft(entry.title);
+                            setEditBodyDraft(entry.notes);
+                          }}
+                          aria-label="Edit journal entry"
+                          className="rounded p-1 text-slate-500 hover:text-cyan-300 cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteJournalEntry(entry.id)}
+                          aria-label="Delete journal entry"
+                          className="rounded p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <p className="mt-2 text-xs leading-relaxed text-slate-300 whitespace-pre-wrap">{entry.notes}</p>
+                  </>
+                )}
               </div>
-              <p className="mt-2 text-xs leading-relaxed text-slate-300 whitespace-pre-wrap">{entry.notes}</p>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 

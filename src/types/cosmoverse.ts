@@ -272,12 +272,54 @@ export interface SavedDiscovery {
   imageUrl?: string;
 }
 
+export interface CosmoAction {
+  type: 'navigate';
+  destination: NavDestination;
+  targetId?: string;
+  label: string;
+}
+
+export interface CosmoSource {
+  title: string;
+  url: string;
+}
+
 export interface CosmoMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;
   level?: LearningLevel;
+  speedMode?: 'instant' | 'deep';
+  grounded?: boolean;
+  latencyMs?: number;
+  actions?: CosmoAction[];
+  sources?: CosmoSource[];
+}
+
+export interface CloudUser {
+  id: string;
+  email: string;
+  callsign: string;
+  createdAt: string;
+  lastSyncedAt: string | null;
+}
+
+export interface CommunityCreationItem {
+  id: string;
+  authorCallsign: string;
+  type: CreationType;
+  name: string;
+  description: string;
+  config:
+    | CustomStarConfig
+    | CustomPlanetConfig
+    | CustomGalaxyConfig
+    | CustomSolarSystemConfig
+    | CustomUniverseConfig;
+  likes: number;
+  liked: boolean;
+  createdAt: string;
 }
 
 export interface CosmoContext {
