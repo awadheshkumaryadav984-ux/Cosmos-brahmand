@@ -17,6 +17,7 @@ import { MissionDesigner } from './components/MissionDesigner';
 import { SpaceDiscoveryCenter } from './components/SpaceDiscoveryCenter';
 import { MyUniverseLibrary } from './components/MyUniverseLibrary';
 import { AstronautProfile } from './components/AstronautProfile';
+import { OfflineIndicator } from './components/PWAInstallButton';
 
 const SolarSystemExplorer = lazy(() =>
   import('./components/SolarSystemExplorer').then((m) => ({ default: m.SolarSystemExplorer }))
@@ -153,6 +154,7 @@ const CosmoverseShell: React.FC = () => {
 
       <WarpTransitOverlay />
       <GlobalSearchModal />
+      <OfflineIndicator />
       {activeDestination !== 'cosmo' && <CosmoAssistant mode="drawer" />}
 
       {recentNotification && (

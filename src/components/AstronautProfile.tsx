@@ -12,6 +12,7 @@ import {
 import { useCosmoverse } from '../context/CosmoverseContext';
 import { ACADEMY_MODULES, getAstronautRank, SPACE_MISSIONS } from '../data/academyAndMissionsData';
 import { GraphicsQuality, LearningLevel } from '../types/cosmoverse';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export const AstronautProfile: React.FC = () => {
   const {
@@ -226,6 +227,9 @@ export const AstronautProfile: React.FC = () => {
           <p className="text-[11px] text-slate-500">
             Progress, creations, and discovery journal entries are automatically persisted in browser storage on this device. Use Export Local Backup anytime to transfer data across devices.
           </p>
+          <div className="pt-1">
+            <PWAInstallButton />
+          </div>
         </section>
 
         <section className="rounded-xl border border-slate-800 bg-[#090f1e] p-5">

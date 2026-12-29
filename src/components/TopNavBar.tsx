@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import { useCosmoverse } from '../context/CosmoverseContext';
 import { NavDestination } from '../types/cosmoverse';
+import { PWAInstallButton } from './PWAInstallButton';
 
 const PRIMARY_NAV: { id: NavDestination; label: string }[] = [
   { id: 'bridge', label: 'Bridge' },
@@ -64,8 +65,11 @@ export const TopNavBar: React.FC = () => {
           })}
         </nav>
 
-        {/* Zone 3: 1 primary action + mobile menu button */}
+        {/* Zone 3: Install App (when installable) + Ask COSMO + mobile menu button */}
         <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden sm:block">
+            <PWAInstallButton compact />
+          </div>
           <button
             type="button"
             onClick={() => setCosmoDrawerOpen(true)}
@@ -102,6 +106,9 @@ export const TopNavBar: React.FC = () => {
                 {item.label}
               </button>
             ))}
+          </div>
+          <div className="mt-3">
+            <PWAInstallButton />
           </div>
         </div>
       )}
