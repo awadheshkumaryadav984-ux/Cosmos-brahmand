@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   AstronautProfileState,
+  CloudUser,
   CosmoContext,
   CosmoMessage,
   GraphicsQuality,
@@ -11,6 +12,7 @@ import {
   SavedDiscovery,
 } from '../types/cosmoverse';
 import { SPACE_MISSIONS } from '../data/academyAndMissionsData';
+import { apiFetch } from '../utils/api';
 
 const STORAGE_KEY = 'cosmoverse_astronaut_profile_v1';
 
@@ -68,7 +70,8 @@ const INITIAL_PROFILE: AstronautProfileState = {
       title: 'Bridge Flight Log — Departure',
       objectRef: 'Earth Orbit',
       category: 'Exploration Note',
-      notes: 'Initialized COSMOVERSE flight telemetry. Ready to survey the Solar System, investigate deep-space phenomena, and build fictional planetary systems.',
+      notes:
+        'Initialized COSMOVERSE flight telemetry. Ready to survey the Solar System, investigate deep-space phenomena, and build fictional planetary systems.',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     },
@@ -78,7 +81,7 @@ const INITIAL_PROFILE: AstronautProfileState = {
       id: 'cosmo-init',
       role: 'assistant',
       content:
-        'Welcome aboard COSMOVERSE. I am COSMO, your onboard Science Officer and astronomy guide. Ask me anything about the cosmos — from how stars ignite to what happens near a black hole — and I will tailor explanations to your chosen learning level and whatever object you are inspecting.',
+        'Welcome aboard COSMOVERSE. I am COSMO, your onboard Science Officer and astronomy guide. Ask me anything about the cosmos — from ISRO, Roscosmos, ESA, CNSA, JAXA, and NASA missions to black holes — and I will tailor explanations to your learning level and include quick-warp links right into the 3D simulators.',
       timestamp: new Date().toISOString(),
       level: 'intermediate',
     },
@@ -87,18 +90,74 @@ const INITIAL_PROFILE: AstronautProfileState = {
   learningLevel: 'intermediate',
 };
 
+function stringArray(val: unknown): string[] {
+  return Array.isArray(val) ? val.filter((v): v is string => typeof v === 'string') : [];
+}
+
+/**
+ * Strictly validates and normalizes profile objects from localStorage, JSON imports, or cloud sync.
+ */
+function sanitizeProfile(raw: unknown): AstronautProfileState {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return INITIAL_PROFILE;
+  const p = raw as Partial<AstronautProfileState>;
+  const validGraphics: GraphicsQuality[] = ['low', 'medium', 'high'];
+  const validLevels: LearningLevel[] = ['beginner', 'intermediate', 'advanced'];
+
+  const safeQuizScores: AstronautProfileState['quizScores'] = {};
+  if (p.quizScores && typeof p.quizScores === 'object' && !Array.isArray(p.quizScores)) {
+    for (const [k, v] of Object.entries(p.quizScores)) {
+      if (v && typeof v === 'object' && typeof v.score === 'number' && typeof v.total === 'number') {
+        safeQuizScores[k] = {
+          score: v.score,
+          total: v.total,
+          completedAt: typeof v.completedAt === 'string' ? v.completedAt : new Date().toISOString(),
+        };
+      }
+    }
+  }
+
+  return {
+    callsign:
+      typeof p.callsign === 'string' && p.callsign.trim()
+        ? p.callsign.trim().slice(0, 28)
+        : INITIAL_PROFILE.callsign,
+    avatarId: typeof p.avatarId === 'string' ? p.avatarId : INITIAL_PROFILE.avatarId,
+    xp: typeof p.xp === 'number' && Number.isFinite(p.xp) && p.xp >= 0 ? Math.round(p.xp) : INITIAL_PROFILE.xp,
+    visitedPlanets: stringArray(p.visitedPlanets),
+    visitedGalaxies: stringArray(p.visitedGalaxies),
+    visitedDeepSpace: stringArray(p.visitedDeepSpace),
+    visitedSurfaces: stringArray(p.visitedSurfaces),
+    completedLessons: stringArray(p.completedLessons),
+    quizScores: safeQuizScores,
+    completedMissions: stringArray(p.completedMissions),
+    launchedCustomMissions:
+      typeof p.launchedCustomMissions === 'number' && p.launchedCustomMissions >= 0
+        ? Math.floor(p.launchedCustomMissions)
+        : 0,
+    dailyChallengeCompletedDate:
+      typeof p.dailyChallengeCompletedDate === 'string' ? p.dailyChallengeCompletedDate : null,
+    badges: Array.isArray(p.badges) && p.badges.length > 0 ? stringArray(p.badges) : INITIAL_PROFILE.badges,
+    creations: Array.isArray(p.creations) ? (p.creations as SavedCreation[]) : DEFAULT_CREATIONS,
+    savedDiscoveries: Array.isArray(p.savedDiscoveries) ? (p.savedDiscoveries as SavedDiscovery[]) : [],
+    journal: Array.isArray(p.journal) ? (p.journal as JournalEntry[]) : INITIAL_PROFILE.journal,
+    cosmoHistory:
+      Array.isArray(p.cosmoHistory) && p.cosmoHistory.length > 0
+        ? (p.cosmoHistory.slice(-40) as CosmoMessage[])
+        : INITIAL_PROFILE.cosmoHistory,
+    graphicsQuality: validGraphics.includes(p.graphicsQuality as GraphicsQuality)
+      ? (p.graphicsQuality as GraphicsQuality)
+      : INITIAL_PROFILE.graphicsQuality,
+    learningLevel: validLevels.includes(p.learningLevel as LearningLevel)
+      ? (p.learningLevel as LearningLevel)
+      : INITIAL_PROFILE.learningLevel,
+  };
+}
+
 function loadProfile(): AstronautProfileState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return INITIAL_PROFILE;
-    const parsed = JSON.parse(raw);
-    return {
-      ...INITIAL_PROFILE,
-      ...parsed,
-      creations: Array.isArray(parsed.creations) ? parsed.creations : DEFAULT_CREATIONS,
-      journal: Array.isArray(parsed.journal) ? parsed.journal : INITIAL_PROFILE.journal,
-      cosmoHistory: Array.isArray(parsed.cosmoHistory) && parsed.cosmoHistory.length > 0 ? parsed.cosmoHistory : INITIAL_PROFILE.cosmoHistory,
-    };
+    return sanitizeProfile(JSON.parse(raw));
   } catch {
     return INITIAL_PROFILE;
   }
@@ -113,10 +172,15 @@ interface TransitOverlayState {
   paused: boolean;
 }
 
+export type SyncStatus = 'local' | 'syncing' | 'synced' | 'error';
+
 interface CosmoverseContextValue {
   profile: AstronautProfileState;
   activeDestination: NavDestination;
-  navigateTo: (dest: NavDestination, options?: { skipTransit?: boolean; targetId?: string; label?: string; distance?: string; fact?: string }) => void;
+  navigateTo: (
+    dest: NavDestination,
+    options?: { skipTransit?: boolean; targetId?: string; label?: string; distance?: string; fact?: string }
+  ) => void;
   selectedTargetId: string | null;
   setSelectedTargetId: (id: string | null) => void;
   transit: TransitOverlayState | null;
@@ -132,7 +196,22 @@ interface CosmoverseContextValue {
   searchOpen: boolean;
   setSearchOpen: (open: boolean) => void;
   recentNotification: string | null;
+  showNotification: (msg: string) => void;
   clearNotification: () => void;
+  // Server capabilities & cloud auth/sync
+  aiConfigured: boolean | null;
+  cloudUser: CloudUser | null;
+  authModalOpen: boolean;
+  setAuthModalOpen: (open: boolean) => void;
+  syncStatus: SyncStatus;
+  loginAccount: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  registerAccount: (
+    email: string,
+    password: string,
+    callsign: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  logoutAccount: () => Promise<void>;
+  syncProfileNow: () => Promise<{ ok: boolean; error?: string }>;
   // Profile mutations
   updateCallsign: (name: string) => void;
   setGraphicsQuality: (q: GraphicsQuality) => void;
@@ -153,7 +232,11 @@ interface CosmoverseContextValue {
   updateJournalEntry: (id: string, updates: Partial<Pick<JournalEntry, 'title' | 'notes' | 'objectRef' | 'category'>>) => void;
   deleteJournalEntry: (id: string) => void;
   appendCosmoMessages: (msgs: CosmoMessage[]) => void;
-  updateCosmoMessage: (id: string, content: string) => void;
+  updateCosmoMessage: (
+    id: string,
+    content: string,
+    meta?: Partial<Pick<CosmoMessage, 'actions' | 'sources' | 'latencyMs' | 'grounded' | 'speedMode'>>
+  ) => void;
   clearCosmoHistory: () => void;
   importProfileJson: (jsonText: string) => { ok: boolean; error?: string };
   exportProfileJson: () => string;
@@ -207,18 +290,18 @@ const DESTINATION_META: Record<NavDestination, { label: string; distance: string
   },
   discovery: {
     label: 'Space Discovery Center',
-    distance: 'NASA Open Observatory Feeds',
-    fact: 'Real astronomical data is sourced from NASA Open APIs, NASA Image Library, and Caltech Exoplanet Archive.',
+    distance: 'Global Agencies & Live Telemetry',
+    fact: 'Real astronomical data is sourced from NASA Open APIs, WhereTheISS, Caltech Exoplanet Archive, and global agency records.',
   },
   'my-universe': {
     label: 'My Universe Archive',
-    distance: 'Personal Creation Vault',
-    fact: 'Every custom star, planet, galaxy, and solar system you design is archived locally for instant reload.',
+    distance: 'Personal & Community Vault',
+    fact: 'Every custom star, planet, galaxy, and solar system can be archived locally, synced to the cloud, or shared in the gallery.',
   },
   profile: {
     label: 'Astronaut Profile & Journal',
     distance: 'Crew Dossier & Field Log',
-    fact: 'Export your explorer profile anytime as JSON to back up your discoveries and custom worlds.',
+    fact: 'Sync your explorer profile across devices or export anytime as JSON or Markdown.',
   },
   surface: {
     label: 'First-Person Surface Explorer',
@@ -249,6 +332,61 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [recentNotification, setRecentNotification] = useState<string | null>(null);
   const pendingNotificationRef = useRef<string | null>(null);
 
+  // Server health + Cloud auth & sync state
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [cloudUser, setCloudUser] = useState<CloudUser | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
+  const skipNextCloudPushRef = useRef(false);
+  const syncTimerRef = useRef<number | null>(null);
+
+  // Check server health & existing session once on mount
+  useEffect(() => {
+    let mounted = true;
+    apiFetch<{ aiConfigured?: boolean }>('/api/health', { timeoutMs: 8000 })
+      .then((h) => {
+        if (mounted) setAiConfigured(Boolean(h?.aiConfigured));
+      })
+      .catch(() => {
+        if (mounted) setAiConfigured(false);
+      });
+
+    apiFetch<{ authenticated: boolean; user: CloudUser | null }>('/api/auth/me', { timeoutMs: 8000 })
+      .then(async (auth) => {
+        if (!mounted || !auth.authenticated || !auth.user) return;
+        setCloudUser(auth.user);
+        setSyncStatus('synced');
+        // Pull synced cloud profile if newer/higher XP
+        try {
+          const synced = await apiFetch<{ profile: AstronautProfileState | null; user: CloudUser }>(
+            '/api/profile/sync'
+          );
+          if (!mounted) return;
+          if (synced.profile) {
+            const safeCloud = sanitizeProfile(synced.profile);
+            skipNextCloudPushRef.current = true;
+            setProfile((local) => {
+              // Preserve whichever has more progress when first restoring
+              const cloudScore =
+                safeCloud.xp + safeCloud.creations.length * 10 + safeCloud.journal.length * 5;
+              const localScore = local.xp + local.creations.length * 10 + local.journal.length * 5;
+              return cloudScore >= localScore ? safeCloud : local;
+            });
+          }
+          setCloudUser(synced.user);
+        } catch {
+          if (mounted) setSyncStatus('error');
+        }
+      })
+      .catch(() => {
+        // Stay gracefully in guest local mode
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   // Persist profile cleanly to localStorage and flush any queued toast notification
   useEffect(() => {
     try {
@@ -261,7 +399,33 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       pendingNotificationRef.current = null;
       setRecentNotification(msg);
     }
-  }, [profile]);
+
+    // Debounced auto-sync to backend when signed in
+    if (!cloudUser) return;
+    if (skipNextCloudPushRef.current) {
+      skipNextCloudPushRef.current = false;
+      return;
+    }
+    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    setSyncStatus('syncing');
+    syncTimerRef.current = window.setTimeout(() => {
+      apiFetch<{ ok: boolean; user: CloudUser; lastSyncedAt: string }>('/api/profile/sync', {
+        method: 'PUT',
+        body: JSON.stringify({ profile }),
+      })
+        .then((res) => {
+          setCloudUser(res.user);
+          setSyncStatus('synced');
+        })
+        .catch(() => {
+          setSyncStatus('error');
+        });
+    }, 2200);
+
+    return () => {
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    };
+  }, [profile, cloudUser]);
 
   // Evaluate mission auto-completions whenever relevant progress updates
   const checkAndAwardMissions = useCallback((draft: AstronautProfileState): AstronautProfileState => {
@@ -325,7 +489,7 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const timer = setTimeout(() => {
       setActiveDestination(transit.destination);
       setTransit(null);
-    }, 950);
+    }, 850);
     return () => clearTimeout(timer);
   }, [transit]);
 
@@ -379,7 +543,90 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, []);
 
   const clearCosmoQuickPrompt = useCallback(() => setCosmoQuickPrompt(null), []);
+  const showNotification = useCallback((msg: string) => setRecentNotification(msg), []);
   const clearNotification = useCallback(() => setRecentNotification(null), []);
+
+  // Cloud auth actions
+  const loginAccount = useCallback(async (email: string, password: string) => {
+    try {
+      const res = await apiFetch<{ user: CloudUser; profile: AstronautProfileState | null }>(
+        '/api/auth/login',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email, password }),
+        }
+      );
+      setCloudUser(res.user);
+      setSyncStatus('synced');
+      if (res.profile) {
+        skipNextCloudPushRef.current = true;
+        setProfile(sanitizeProfile(res.profile));
+      }
+      setRecentNotification(`Signed in as ${res.user.callsign} — cloud sync active`);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Sign-in failed.' };
+    }
+  }, []);
+
+  const registerAccount = useCallback(
+    async (email: string, password: string, callsign: string) => {
+      try {
+        const res = await apiFetch<{ user: CloudUser; profile: AstronautProfileState | null }>(
+          '/api/auth/register',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              email,
+              password,
+              callsign: callsign.trim() || profile.callsign,
+              initialProfile: profile,
+            }),
+          }
+        );
+        setCloudUser(res.user);
+        setSyncStatus('synced');
+        if (callsign.trim()) {
+          skipNextCloudPushRef.current = true;
+          setProfile((p) => ({ ...p, callsign: callsign.trim().slice(0, 28) }));
+        }
+        setRecentNotification(`Account created — ${res.user.callsign} synced to cloud`);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Registration failed.' };
+      }
+    },
+    [profile]
+  );
+
+  const logoutAccount = useCallback(async () => {
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Clear local session state regardless
+    }
+    setCloudUser(null);
+    setSyncStatus('local');
+    setRecentNotification('Signed out — continuing in local storage mode');
+  }, []);
+
+  const syncProfileNow = useCallback(async () => {
+    if (!cloudUser) return { ok: false, error: 'Sign in to sync your profile to the cloud.' };
+    setSyncStatus('syncing');
+    try {
+      const res = await apiFetch<{ ok: boolean; user: CloudUser }>('/api/profile/sync', {
+        method: 'PUT',
+        body: JSON.stringify({ profile }),
+      });
+      setCloudUser(res.user);
+      setSyncStatus('synced');
+      setRecentNotification('Explorer profile synced to cloud');
+      return { ok: true };
+    } catch (err) {
+      setSyncStatus('error');
+      return { ok: false, error: err instanceof Error ? err.message : 'Sync failed.' };
+    }
+  }, [cloudUser, profile]);
 
   const updateCallsign = useCallback((name: string) => {
     const clean = name.trim().slice(0, 28);
@@ -503,7 +750,9 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const updatedList = exists
           ? prev.creations.map((c) => (c.id === creation.id ? { ...creation, updatedAt: new Date().toISOString() } : c))
           : [creation, ...prev.creations];
-        pendingNotificationRef.current = exists ? `Updated "${creation.name}" in My Universe` : `Saved "${creation.name}" to My Universe (+40 XP)`;
+        pendingNotificationRef.current = exists
+          ? `Updated "${creation.name}" in My Universe`
+          : `Saved "${creation.name}" to My Universe (+40 XP)`;
         return checkAndAwardMissions({
           ...prev,
           xp: prev.xp + (exists ? 0 : 40),
@@ -558,7 +807,9 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const nextList = exists
           ? prev.savedDiscoveries.filter((d) => d.id !== disc.id)
           : [disc, ...prev.savedDiscoveries];
-        pendingNotificationRef.current = exists ? `Removed "${disc.title}" from Saved Discoveries` : `Bookmarked "${disc.title}" (+20 XP)`;
+        pendingNotificationRef.current = exists
+          ? `Removed "${disc.title}" from Saved Discoveries`
+          : `Bookmarked "${disc.title}" (+20 XP)`;
         return checkAndAwardMissions({
           ...prev,
           xp: prev.xp + (exists ? 0 : 20),
@@ -593,6 +844,7 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           j.id === id ? { ...j, ...updates, updatedAt: new Date().toISOString() } : j
         ),
       }));
+      setRecentNotification('Journal entry updated');
     },
     []
   );
@@ -611,12 +863,21 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }));
   }, []);
 
-  const updateCosmoMessage = useCallback((id: string, content: string) => {
-    setProfile((prev) => ({
-      ...prev,
-      cosmoHistory: prev.cosmoHistory.map((m) => (m.id === id ? { ...m, content } : m)),
-    }));
-  }, []);
+  const updateCosmoMessage = useCallback(
+    (
+      id: string,
+      content: string,
+      meta?: Partial<Pick<CosmoMessage, 'actions' | 'sources' | 'latencyMs' | 'grounded' | 'speedMode'>>
+    ) => {
+      setProfile((prev) => ({
+        ...prev,
+        cosmoHistory: prev.cosmoHistory.map((m) =>
+          m.id === id ? { ...m, content, ...(meta ?? {}) } : m
+        ),
+      }));
+    },
+    []
+  );
 
   const clearCosmoHistory = useCallback(() => {
     setProfile((prev) => ({
@@ -633,7 +894,7 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (!parsed || typeof parsed !== 'object' || typeof parsed.callsign !== 'string') {
         return { ok: false, error: 'Invalid COSMOVERSE profile backup file.' };
       }
-      setProfile({ ...INITIAL_PROFILE, ...parsed });
+      setProfile(sanitizeProfile(parsed));
       setRecentNotification('Astronaut profile backup restored');
       return { ok: true };
     } catch {
@@ -641,12 +902,16 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   }, []);
 
-  // Global keyboard shortcut Cmd/Ctrl+K for search
+  // Global keyboard shortcuts: Cmd/Ctrl+K for search, Escape closes modals/drawers
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen((prev) => !prev);
+      } else if (e.key === 'Escape') {
+        setSearchOpen(false);
+        setAuthModalOpen(false);
+        setCosmoDrawerOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -673,7 +938,17 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       searchOpen,
       setSearchOpen,
       recentNotification,
+      showNotification,
       clearNotification,
+      aiConfigured,
+      cloudUser,
+      authModalOpen,
+      setAuthModalOpen,
+      syncStatus,
+      loginAccount,
+      registerAccount,
+      logoutAccount,
+      syncProfileNow,
       updateCallsign,
       setGraphicsQuality,
       setLearningLevel,
@@ -713,7 +988,16 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       clearCosmoQuickPrompt,
       searchOpen,
       recentNotification,
+      showNotification,
       clearNotification,
+      aiConfigured,
+      cloudUser,
+      authModalOpen,
+      syncStatus,
+      loginAccount,
+      registerAccount,
+      logoutAccount,
+      syncProfileNow,
       updateCallsign,
       setGraphicsQuality,
       setLearningLevel,

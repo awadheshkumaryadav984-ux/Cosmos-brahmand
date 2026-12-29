@@ -14,8 +14,10 @@ import {
   ChevronUp,
   BookOpen,
   Image as ImageIcon,
+  Radio,
 } from 'lucide-react';
 import { useCosmoverse } from '../context/CosmoverseContext';
+import { LiveSpaceTelemetry } from './LiveSpaceTelemetry';
 import {
   AGENCY_CATEGORIES,
   SPACE_AGENCIES,
@@ -77,7 +79,7 @@ const ARCHIVE_PRESETS = [
   'Artemis Moon',
 ];
 
-type DiscoveryTab = 'agencies' | 'library' | 'exoplanets' | 'apod';
+type DiscoveryTab = 'agencies' | 'live' | 'library' | 'exoplanets' | 'apod';
 
 export const SpaceDiscoveryCenter: React.FC = () => {
   const { profile, toggleSavedDiscovery, askCosmoAbout, setCosmoContext } = useCosmoverse();
@@ -113,6 +115,7 @@ export const SpaceDiscoveryCenter: React.FC = () => {
   const [exoLoading, setExoLoading] = useState(false);
   const [exoError, setExoError] = useState<string | null>(null);
   const [exoSource, setExoSource] = useState('NASA Exoplanet Archive');
+  const [fetchedTabs, setFetchedTabs] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setCosmoContext({
@@ -122,11 +125,13 @@ export const SpaceDiscoveryCenter: React.FC = () => {
           ? selectedAgencyId === 'all'
             ? 'Global Space Agencies (ISRO, Roscosmos, ESA, CNSA, JAXA, NASA & More)'
             : SPACE_AGENCIES.find((a) => a.id === selectedAgencyId)?.acronym || 'World Space Agencies'
-          : tab === 'apod'
-            ? apod?.title || 'NASA Astronomy Picture of the Day'
-            : tab === 'exoplanets'
-              ? 'NASA Exoplanet Archive'
-              : `Public Space Image Library (${searchQuery})`,
+          : tab === 'live'
+            ? 'Live ISS Telemetry & Near-Earth Asteroids'
+            : tab === 'apod'
+              ? apod?.title || 'NASA Astronomy Picture of the Day'
+              : tab === 'exoplanets'
+                ? 'NASA Exoplanet Archive'
+                : `Public Space Image Library (${searchQuery})`,
     });
   }, [tab, selectedAgencyId, apod, searchQuery, setCosmoContext]);
 
@@ -204,12 +209,20 @@ export const SpaceDiscoveryCenter: React.FC = () => {
     }
   };
 
+  // Lazy-load remote NASA feeds only when user opens their tab
   useEffect(() => {
-    void fetchMedia(searchQuery);
-    void fetchApod();
-    void fetchExoplanets();
+    if (tab === 'library' && !fetchedTabs.library) {
+      setFetchedTabs((p) => ({ ...p, library: true }));
+      void fetchMedia(searchQuery);
+    } else if (tab === 'apod' && !fetchedTabs.apod) {
+      setFetchedTabs((p) => ({ ...p, apod: true }));
+      void fetchApod();
+    } else if (tab === 'exoplanets' && !fetchedTabs.exoplanets) {
+      setFetchedTabs((p) => ({ ...p, exoplanets: true }));
+      void fetchExoplanets();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [tab]);
 
   const filteredAgencies = useMemo(() => {
     const q = agencyFilterText.trim().toLowerCase();
@@ -256,7 +269,7 @@ export const SpaceDiscoveryCenter: React.FC = () => {
 
   return (
     <div className="mx-auto max-w-[1280px] px-3.5 py-6 sm:px-6 sm:py-8">
-      <div className="flex flex-col gap-4 border-b border-slate-800 pb-5 lg:flex-row lg:items-end lg:justify-between">
+      <div className="flex flex-col gap-4 border-b border-slate-800 pb-5">
         <div className="min-w-0">
           <p className="font-mono text-[11px] uppercase tracking-wider text-cyan-400 sm:text-xs">
             Global Space Archives · ISRO · Roscosmos · ESA · CNSA · JAXA · NASA &amp; More
@@ -264,12 +277,12 @@ export const SpaceDiscoveryCenter: React.FC = () => {
           <h1 className="mt-1 font-display text-2xl font-bold text-white sm:text-3xl">
             Space Discovery Center
           </h1>
-          <p className="mt-1 max-w-2xl text-xs text-slate-400 sm:text-sm">
-            Explore discoveries, flagship rockets, and live missions from space agencies worldwide alongside public image libraries, exoplanet catalogs, and Astronomy Picture of the Day.
+          <p className="mt-1 max-w-3xl text-xs text-slate-400 sm:text-sm">
+            Explore discoveries, flagship rockets, and live missions from space agencies worldwide alongside live ISS telemetry, Near-Earth Asteroids, public image libraries, exoplanet catalogs, and Astronomy Picture of the Day.
           </p>
         </div>
 
-        <div className="max-w-full overflow-x-auto pb-1">
+        <div className="max-w-full overflow-x-auto pb-0.5">
           <div className="inline-flex min-w-max rounded-md border border-slate-800 bg-[#080e1d] p-1 text-xs">
             <button
               type="button"
@@ -282,6 +295,18 @@ export const SpaceDiscoveryCenter: React.FC = () => {
             >
               <Building2 className="h-3.5 w-3.5" />
               World Agencies
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('live')}
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-3 py-2 font-medium transition-colors cursor-pointer sm:px-3.5 ${
+                tab === 'live'
+                  ? 'bg-emerald-400 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Radio className="h-3.5 w-3.5" />
+              Live Telemetry
             </button>
             <button
               type="button"
@@ -800,6 +825,9 @@ export const SpaceDiscoveryCenter: React.FC = () => {
           </section>
         </div>
       )}
+
+      {/* TAB 1B: LIVE ISS TELEMETRY & NEAR-EARTH ASTEROIDS */}
+      {tab === 'live' && <LiveSpaceTelemetry />}
 
       {/* TAB 2: PUBLIC SPACE IMAGE & VIDEO LIBRARY */}
       {tab === 'library' && (

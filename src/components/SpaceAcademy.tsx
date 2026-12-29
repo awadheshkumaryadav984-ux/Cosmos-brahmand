@@ -8,10 +8,19 @@ import {
   ChevronLeft,
   AlertCircle,
   MessageSquare,
+  RotateCw,
+  Layers,
 } from 'lucide-react';
 import { ACADEMY_MODULES, ASTRONOMY_GLOSSARY } from '../data/academyAndMissionsData';
 import { useCosmoverse } from '../context/CosmoverseContext';
 import { AcademyModule, QuizQuestion } from '../types/cosmoverse';
+import { apiFetch } from '../utils/api';
+
+interface Flashcard {
+  front: string;
+  back: string;
+  tag?: string;
+}
 
 export const SpaceAcademy: React.FC = () => {
   const {
@@ -37,6 +46,13 @@ export const SpaceAcademy: React.FC = () => {
   const [aiQuizLoading, setAiQuizLoading] = useState(false);
   const [aiQuizError, setAiQuizError] = useState<string | null>(null);
 
+  // Active-recall flashcards state
+  const [flashcards, setFlashcards] = useState<Flashcard[]>([]);
+  const [cardIndex, setCardIndex] = useState(0);
+  const [cardFlipped, setCardFlipped] = useState(false);
+  const [flashcardsLoading, setFlashcardsLoading] = useState(false);
+  const [flashcardsError, setFlashcardsError] = useState<string | null>(null);
+
   useEffect(() => {
     if (!selectedTargetId) return;
     if (selectedTargetId === 'glossary') {
@@ -60,11 +76,42 @@ export const SpaceAcademy: React.FC = () => {
     setSelectedAnswers({});
     setQuizSubmitted(false);
     setAiQuizError(null);
+    setFlashcards(
+      mod.terminology.map((t) => ({
+        front: `What is ${t.term}?`,
+        back: t.definition,
+        tag: 'Core Term',
+      }))
+    );
+    setCardIndex(0);
+    setCardFlipped(false);
+    setFlashcardsError(null);
     setCosmoContext({
       section: 'Space Academy',
       selectedObject: mod.title,
       details: `${mod.difficulty} lesson · ${mod.introduction}`,
     });
+  };
+
+  const handleGenerateFlashcards = async () => {
+    if (!activeModule || flashcardsLoading) return;
+    setFlashcardsLoading(true);
+    setFlashcardsError(null);
+    try {
+      const data = await apiFetch<{ cards: Flashcard[] }>('/api/academy/flashcards', {
+        method: 'POST',
+        body: JSON.stringify({ topic: activeModule.title, difficulty: activeModule.difficulty }),
+      });
+      if (data.cards?.length) {
+        setFlashcards(data.cards);
+        setCardIndex(0);
+        setCardFlipped(false);
+      }
+    } catch (err) {
+      setFlashcardsError(err instanceof Error ? err.message : 'Could not generate AI flashcards.');
+    } finally {
+      setFlashcardsLoading(false);
+    }
   };
 
   const filteredModules = useMemo(() => {
@@ -258,6 +305,82 @@ export const SpaceAcademy: React.FC = () => {
             </div>
           </section>
         </div>
+
+        {/* Active-Recall Flashcards Deck */}
+        {flashcards.length > 0 && (
+          <section className="mt-8 rounded-xl border border-slate-800 bg-[#090f1e] p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+              <div>
+                <h2 className="flex items-center gap-2 font-display text-xl font-bold text-white">
+                  <Layers className="h-5 w-5 text-cyan-400" />
+                  Active-Recall Flashcards
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Tap the card to flip between prompt and scientific explanation.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleGenerateFlashcards()}
+                disabled={flashcardsLoading}
+                className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-950/35 px-3.5 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-950/70 disabled:opacity-40 cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {flashcardsLoading ? 'Generating Cards...' : 'Generate AI Flashcards'}
+              </button>
+            </div>
+
+            {flashcardsError && (
+              <p className="mt-3 rounded-md border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200">
+                {flashcardsError}
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setCardFlipped((f) => !f)}
+              className="mt-4 flex min-h-[150px] w-full flex-col items-center justify-center rounded-xl border border-slate-700/80 bg-[#060b17] p-6 text-center transition-colors hover:border-cyan-400/60 cursor-pointer"
+            >
+              <span className="font-mono text-[10px] uppercase tracking-wider text-cyan-400">
+                Card {cardIndex + 1} / {flashcards.length} ·{' '}
+                {cardFlipped ? 'Answer' : flashcards[cardIndex]?.tag || 'Question'}
+              </span>
+              <p className="mt-3 max-w-2xl text-sm sm:text-base font-medium leading-relaxed text-white">
+                {cardFlipped ? flashcards[cardIndex]?.back : flashcards[cardIndex]?.front}
+              </p>
+              <span className="mt-4 inline-flex items-center gap-1 text-[11px] text-slate-400">
+                <RotateCw className="h-3 w-3" />
+                Click to flip
+              </span>
+            </button>
+
+            <div className="mt-3 flex items-center justify-between text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setCardFlipped(false);
+                  setCardIndex((prev) => (prev - 1 + flashcards.length) % flashcards.length);
+                }}
+                className="rounded-md border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-slate-200 hover:border-cyan-400/50 cursor-pointer"
+              >
+                Previous
+              </button>
+              <span className="font-mono text-slate-500">
+                {cardIndex + 1} of {flashcards.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCardFlipped(false);
+                  setCardIndex((prev) => (prev + 1) % flashcards.length);
+                }}
+                className="rounded-md border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-slate-200 hover:border-cyan-400/50 cursor-pointer"
+              >
+                Next Card
+              </button>
+            </div>
+          </section>
+        )}
 
         {/* Interactive Assessment & Gemini Bonus Quiz */}
         <section className="mt-8 rounded-xl border border-slate-800 bg-[#090f1e] p-6">

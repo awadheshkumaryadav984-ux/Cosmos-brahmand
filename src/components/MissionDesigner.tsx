@@ -1,6 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Rocket, RotateCcw, CheckCircle2, MessageSquare } from 'lucide-react';
+import { Rocket, RotateCcw, CheckCircle2, MessageSquare, Sparkles, AlertTriangle } from 'lucide-react';
 import { useCosmoverse } from '../context/CosmoverseContext';
+import { apiFetch } from '../utils/api';
+
+interface MissionAnalysis {
+  readinessScore: number;
+  verdict: string;
+  realMissionAnalogue: string;
+  deltaVTip: string;
+  risks: string[];
+  recommendations: string[];
+}
 
 interface MissionDestinationSpec {
   id: string;
@@ -86,6 +96,9 @@ export const MissionDesigner: React.FC = () => {
   const [launching, setLaunching] = useState(false);
   const [flightProgress, setFlightProgress] = useState(0);
   const [completed, setCompleted] = useState(false);
+  const [analysis, setAnalysis] = useState<MissionAnalysis | null>(null);
+  const [analysisLoading, setAnalysisLoading] = useState(false);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
 
   const destination = DESTINATIONS.find((d) => d.id === destId) || DESTINATIONS[1];
   const propulsion = PROPULSION_OPTIONS.find((p) => p.id === propulsionId) || PROPULSION_OPTIONS[0];
@@ -428,17 +441,123 @@ export const MissionDesigner: React.FC = () => {
 
             <button
               type="button"
+              disabled={analysisLoading || selectedInstruments.length === 0}
+              onClick={async () => {
+                setAnalysisLoading(true);
+                setAnalysisError(null);
+                try {
+                  const res = await apiFetch<{ analysis: MissionAnalysis }>('/api/mission/analyze', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      missionName,
+                      destination: destination.name,
+                      objective,
+                      propulsion: propulsion.name,
+                      powerSource,
+                      instruments: INSTRUMENTS.filter((i) => selectedInstruments.includes(i.id)).map(
+                        (i) => i.name
+                      ),
+                      metrics,
+                    }),
+                  });
+                  setAnalysis(res.analysis);
+                } catch (err) {
+                  setAnalysisError(
+                    err instanceof Error ? err.message : 'Unable to run AI mission review right now.'
+                  );
+                } finally {
+                  setAnalysisLoading(false);
+                }
+              }}
+              className="mt-3 w-full inline-flex items-center justify-center gap-2 rounded-md border border-cyan-500/45 bg-cyan-950/35 px-4 py-2.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-950/65 disabled:opacity-40 cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-cyan-300" />
+              {analysisLoading ? 'Running AI Systems Review...' : 'Run AI Engineering Review'}
+            </button>
+
+            <button
+              type="button"
               onClick={() =>
                 askCosmoAbout(
                   `Evaluate my fictional space mission "${missionName}" heading to ${destination.name} using ${propulsion.name} and ${powerSource.toUpperCase()} power for a ${objective}. Explain the real orbital mechanics involved.`,
                   { section: 'Mission Designer', selectedObject: `${missionName} to ${destination.name}` }
                 )
               }
-              className="mt-3 w-full inline-flex items-center justify-center gap-2 rounded-md border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-200 hover:border-cyan-400/60 cursor-pointer"
+              className="mt-2.5 w-full inline-flex items-center justify-center gap-2 rounded-md border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-200 hover:border-cyan-400/60 cursor-pointer"
             >
               <MessageSquare className="h-3.5 w-3.5 text-cyan-400" />
-              Review Mission Engineering with COSMO AI
+              Discuss Mission with COSMO AI
             </button>
+
+            {analysisError && (
+              <p className="mt-3 rounded-md border border-rose-500/40 bg-rose-950/30 p-2.5 text-xs text-rose-200">
+                {analysisError}
+              </p>
+            )}
+
+            {analysis && (
+              <div className="mt-4 space-y-3 rounded-lg border border-cyan-500/35 bg-[#061020] p-4 text-xs">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-mono uppercase tracking-wider text-cyan-400">
+                    AI Readiness Score
+                  </span>
+                  <span
+                    className={`font-mono text-lg font-bold tabular-nums ${
+                      analysis.readinessScore >= 75
+                        ? 'text-emerald-400'
+                        : analysis.readinessScore >= 50
+                          ? 'text-amber-400'
+                          : 'text-rose-400'
+                    }`}
+                  >
+                    {analysis.readinessScore}/100
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      analysis.readinessScore >= 75
+                        ? 'bg-emerald-400'
+                        : analysis.readinessScore >= 50
+                          ? 'bg-amber-400'
+                          : 'bg-rose-400'
+                    }`}
+                    style={{ width: `${analysis.readinessScore}%` }}
+                  />
+                </div>
+                <p className="font-medium text-white">{analysis.verdict}</p>
+                <div className="space-y-1 text-slate-300">
+                  <p>
+                    <strong className="text-cyan-300">Mission Analogue:</strong> {analysis.realMissionAnalogue}
+                  </p>
+                  <p>
+                    <strong className="text-cyan-300">Delta-V Tip:</strong> {analysis.deltaVTip}
+                  </p>
+                </div>
+                {analysis.risks.length > 0 && (
+                  <div>
+                    <p className="flex items-center gap-1 font-semibold text-amber-300">
+                      <AlertTriangle className="h-3.5 w-3.5" /> Key Engineering Risks
+                    </p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-300">
+                      {analysis.risks.map((r) => (
+                        <li key={r}>{r}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {analysis.recommendations.length > 0 && (
+                  <div>
+                    <p className="font-semibold text-emerald-300">Recommendations</p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-300">
+                      {analysis.recommendations.map((rec) => (
+                        <li key={rec}>{rec}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>
