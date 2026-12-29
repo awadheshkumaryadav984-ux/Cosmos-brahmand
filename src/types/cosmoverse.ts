@@ -1,5 +1,6 @@
 export type NavDestination =
   | 'bridge'
+  | 'journey'
   | 'solar-system'
   | 'galaxies'
   | 'deep-space'

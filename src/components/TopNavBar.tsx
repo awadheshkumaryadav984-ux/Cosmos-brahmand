@@ -13,6 +13,7 @@ const PRIMARY_NAV: { id: NavDestination; label: string }[] = [
 ];
 
 const MOBILE_EXTRA_NAV: { id: NavDestination; label: string }[] = [
+  { id: 'journey', label: 'Journey Mode' },
   { id: 'deep-space', label: 'Deep Space' },
   { id: 'surface', label: 'Surface Explorer' },
   { id: 'missions', label: 'Space Missions' },
@@ -33,12 +34,12 @@ export const TopNavBar: React.FC = () => {
 
   return (
     <header className="sticky top-0 z-40 h-14 border-b border-slate-800/80 bg-[#050811]/95">
-      <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-8 px-4 sm:px-6">
+      <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-2 sm:gap-5 md:gap-8 px-3 sm:px-6">
         {/* Zone 1: Single-line brand wordmark */}
         <button
           type="button"
           onClick={() => handleNav('bridge')}
-          className="font-display text-lg font-bold tracking-[0.18em] text-slate-100 hover:text-cyan-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded px-1"
+          className="font-display text-base sm:text-lg font-bold tracking-[0.14em] sm:tracking-[0.18em] text-slate-100 hover:text-cyan-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded px-1"
         >
           COSMOVERSE
         </button>
@@ -73,7 +74,7 @@ export const TopNavBar: React.FC = () => {
           <button
             type="button"
             onClick={() => setCosmoDrawerOpen(true)}
-            className="px-4 py-2 text-xs font-semibold tracking-wide text-slate-950 bg-cyan-400 hover:bg-cyan-300 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+            className="min-h-[38px] px-3 sm:px-4 py-2 text-xs font-semibold tracking-wide text-slate-950 bg-cyan-400 hover:bg-cyan-300 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
           >
             Ask COSMO
           </button>

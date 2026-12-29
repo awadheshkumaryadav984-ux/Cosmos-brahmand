@@ -11,10 +11,17 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const MODEL_NAME = 'gemini-4-hydrogen';
 
+let cachedGeminiClient: GoogleGenAI | null = null;
+let cachedGeminiKey = '';
+
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
-  return new GoogleGenAI({
+  if (cachedGeminiClient && cachedGeminiKey === apiKey) {
+    return cachedGeminiClient;
+  }
+  cachedGeminiKey = apiKey;
+  cachedGeminiClient = new GoogleGenAI({
     apiKey,
     httpOptions: {
       headers: {
@@ -22,6 +29,7 @@ function getGeminiClient(): GoogleGenAI | null {
       },
     },
   });
+  return cachedGeminiClient;
 }
 
 // Simple per-IP sliding window rate limiter for AI endpoints
@@ -118,8 +126,21 @@ async function createServer() {
   });
 
   // ---------------------------------------------------------------------------
-  // 1. COSMO AI — Personal Space Assistant
+  // 1. COSMO AI — Ultra-Fast Personal Space Science Officer (Interactions API)
   // ---------------------------------------------------------------------------
+  const COSMO_MODEL = 'gemini-3.5-flash-lite';
+  const GLOBAL_AGENCY_DIGEST = `Global Space Agencies Knowledge Base (always answer with balanced international perspective across agencies):
+- ISRO (India, 1969): Chandrayaan-1 (2008, lunar water/hydroxyl with M3), Mangalyaan/MOM (2014, debut Mars orbit ~$74M), AstroSat (2015), Chandrayaan-3 (Aug 2023, first landing near lunar south pole 69.37°S; Vikram & Pragyan detected sulfur & topsoil temp drops), Aditya-L1 (2024, Sun-Earth L1 halo orbit), XPoSat (X-ray polarimetry); rockets PSLV, GSLV Mk II, LVM3, SSLV. Upcoming: Gaganyaan crewed LEO, NISAR (NASA-ISRO), Chandrayaan-4 sample return, Shukrayaan-1 Venus orbiter, Bharatiya Antariksh Station.
+- Roscosmos (Russia / Soviet heritage): Sputnik 1 (1957), Yuri Gagarin/Vostok 1 (1961), Luna 9 soft landing & Luna 16/20/24 robotic sample returns, Venera 7–14 (only Venus surface panoramas & audio, surviving ~90 bar / 465°C), Mir station (Valeri Polyakov 437-day record), Soyuz/Progress/Proton-M/Angara-A5, ISS modules Zvezda & Nauka, Spektr-RG X-ray sky survey. Upcoming: Luna-26/27, Russian Orbital Station (ROS), Venera-D concept.
+- ESA (Europe, 1975): Huygens landing on Titan (2005), Rosetta/Philae first comet landing (67P, 2014), Gaia (~1.8B Milky Way star 3D map), Euclid (dark matter/energy), Juice (Jupiter icy moons), Solar Orbiter, Mars Express, BepiColombo (w/ JAXA), Ariane 6 & Vega-C, Orion Service Module. Upcoming: Hera, PLATO, Ariel, LISA.
+- CNSA (China, 1993): Chang'e-4 first lunar far-side landing (2019, Queqiao relay), Chang'e-5 youngest lunar basalts (~2B yrs, 2020), Tianwen-1/Zhurong Mars rover (2021), Tiangong permanent space station (2022), Chang'e-6 FIRST lunar far-side sample return (~1.935 kg, 2024), Long March 5/2F/7/9. Upcoming: Tianwen-2 asteroid sample return, Chang'e-7/8, Tianwen-3.
+- JAXA (Japan, 2003): Hayabusa (Itokawa samples, 2010), Akatsuki (Venus super-rotation waves), Hayabusa2 (Ryugu amino acids & water, 2020), XRISM X-ray observatory, SLIM "Moon Sniper" (~55m pinpoint landing, Jan 2024), Kibo ISS module, H3 rocket. Upcoming: MMX Martian moons sample return, LUPEX (w/ ISRO).
+- NASA (USA, 1958): Apollo (1969–72, 382 kg lunar rocks), Voyager 1 & 2 (interstellar space), Hubble, JWST (early galaxies & exoplanet spectra), Perseverance & Ingenuity (72 Mars flights, MOXIE O2), Parker Solar Probe, DART (33-min Dimorphos orbit shift, 2022), Europa Clipper, Artemis.
+- CSA (Canada): Canadarm2, Dextre, RADARSAT, JWST NIRISS/FGS sensors, Canadarm3 & Artemis II crew.
+- MBRSC (UAE): Hope Mars Probe (EMM, full-day Martian weather + Deimos ~100 km flyby 2023), Emirates Asteroid Belt mission.
+- KASA / KARI (South Korea): Danuri (KPLO) lunar orbiter w/ ShadowCam, Nuri (KSLV-II) domestic launcher.
+- Commercial Pioneers: SpaceX (Falcon 9/Heavy reuse, Crew Dragon, Starship/Super Heavy catch), Rocket Lab (Electron, Venus Life Finder), Blue Origin (New Glenn).`;
+
   app.post('/api/cosmo/chat', async (req, res) => {
     if (!checkRateLimit(req)) {
       return res.status(429).json({ error: 'Too many requests to COSMO. Please wait a minute.' });
@@ -128,19 +149,30 @@ async function createServer() {
     const ai = getGeminiClient();
     if (!ai) {
       return res.status(503).json({
-        error: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+        error: 'COSMO AI service is not configured on the server right now.',
       });
     }
 
-    const { message, level = 'intermediate', context, history = [] } = req.body ?? {};
+    const {
+      message,
+      level = 'intermediate',
+      speedMode = 'instant',
+      stream = false,
+      context,
+      history = [],
+    } = req.body ?? {};
+
     if (typeof message !== 'string' || message.trim().length === 0 || message.length > 2500) {
       return res.status(400).json({ error: 'Please provide a valid question (1–2500 characters).' });
     }
 
     const validLevel = ['beginner', 'intermediate', 'advanced'].includes(level) ? level : 'intermediate';
+    const validSpeedMode = speedMode === 'deep' ? 'deep' : 'instant';
+    const thinkingLevel = validSpeedMode === 'deep' ? (validLevel === 'advanced' ? 'medium' : 'low') : 'minimal';
+
     const safeHistory = Array.isArray(history)
       ? history
-          .slice(-10)
+          .slice(-8)
           .filter(
             (m): m is { role: 'user' | 'assistant'; content: string } =>
               m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string'
@@ -149,52 +181,112 @@ async function createServer() {
 
     const contextLines: string[] = [];
     if (context && typeof context === 'object') {
-      if (typeof context.section === 'string') contextLines.push(`Active Ship Module: ${context.section.slice(0, 80)}`);
+      if (typeof context.section === 'string') contextLines.push(`Active Module: ${context.section.slice(0, 80)}`);
       if (typeof context.selectedObject === 'string')
-        contextLines.push(`Currently Inspected Object: ${context.selectedObject.slice(0, 120)}`);
-      if (typeof context.details === 'string') contextLines.push(`Object Telemetry: ${context.details.slice(0, 400)}`);
+        contextLines.push(`Selected Object: ${context.selectedObject.slice(0, 120)}`);
+      if (typeof context.details === 'string') contextLines.push(`Details: ${context.details.slice(0, 320)}`);
     }
 
     const levelGuidance =
       validLevel === 'beginner'
-        ? 'Explain clearly in accessible everyday language suitable for curious middle-school learners. Use vivid analogies and avoid unexplained jargon.'
+        ? 'Use clear, vivid everyday analogies suitable for curious students with minimal jargon.'
         : validLevel === 'advanced'
-          ? 'Provide rigorous astrophysics explanations with quantitative figures, physical mechanisms (e.g., Schwarzschild radius, spectroscopic methods, hydrostatic equilibrium), and references to real observatories or missions.'
-          : 'Balance clarity with scientific rigor appropriate for high-school and undergraduate astronomy enthusiasts, defining key technical terms concisely.';
+          ? 'Deliver rigorous astrophysics and aerospace engineering depth with exact figures, equations where useful, and observatory/agency mission references.'
+          : 'Balance clarity with scientific accuracy suitable for high-school and university space enthusiasts.';
 
-    const systemInstruction = `You are COSMO, the onboard AI Science Officer and personal astronomy educator inside COSMOVERSE, an interactive 3D space exploration simulator.
+    const systemInstruction = `You are COSMO, the onboard AI Science Officer of COSMOVERSE — fast, intelligent, internationally knowledgeable, and scientifically rigorous.
 
-Guidelines:
-- Tone: Warm, lucid, scientifically grounded, inspiring, and structured (use concise paragraphs or numbered steps when helpful).
-- Learning Level (${validLevel.toUpperCase()}): ${levelGuidance}
-- Scientific Integrity: Clearly distinguish established astronomical consensus from active hypotheses, models, or speculation. Never fabricate telescope observations, fake recent news, or claim access to live feeds you do not have.
-- Context Awareness: ${contextLines.length > 0 ? contextLines.join(' | ') : 'The explorer is currently on the main ship bridge.'}
-- Keep answers well-paced (roughly 120–320 words unless the user asks for an in-depth step-by-step guide).
-- When relevant, mention which COSMOVERSE module the explorer can visit next (Solar System Explorer, Galaxy Explorer, Deep Space, Universe Creation Studio, Space Academy, Surface Explorer, or Space Discovery Center).`;
+Level (${validLevel.toUpperCase()}): ${levelGuidance}
+Context: ${contextLines.length > 0 ? contextLines.join(' | ') : 'Command Bridge'}
+${GLOBAL_AGENCY_DIGEST}
 
-    const contents = [
-      ...safeHistory.map((m) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.content.slice(0, 2000) }],
-      })),
-      { role: 'user', parts: [{ text: message.trim() }] },
-    ];
+Response rules:
+- Start immediately with the direct answer in the very first sentence (no filler greetings).
+- Use concise structured formatting (**bold lead-ins**, short bullet points, crisp paragraphs).
+- Give fair credit to global space agencies (ISRO, Roscosmos, ESA, CNSA, JAXA, NASA, CSA, MBRSC, KASA/KARI, commercial launchers) whenever relevant.
+- Distinguish verified science/history from hypotheses or upcoming mission concepts. Never fabricate live data or recent dates beyond established knowledge.
+- Target ~90–220 words in Instant mode (or deeper if asked for full detail).
+- Suggest one relevant COSMOVERSE deck when helpful (Solar System Explorer, Galaxy Explorer, Deep Space, Universe Creation Studio, Space Academy, Surface Explorer, or Space Discovery Center).`;
 
-    try {
-      const response = await ai.models.generateContent({
-        model: MODEL_NAME,
-        contents,
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
+    const historyTranscript = safeHistory
+      .map((m) => `${m.role === 'assistant' ? 'COSMO' : 'Explorer'}: ${m.content.slice(0, 1200)}`)
+      .join('\n');
+
+    const promptInput = historyTranscript
+      ? `Conversation context:\n${historyTranscript}\n\nExplorer: ${message.trim()}`
+      : message.trim();
+
+    if (stream === true) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+
+      let closed = false;
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          closed = true;
+        }
       });
 
-      const reply = response.text?.trim();
+      const writeEvent = (payload: Record<string, unknown>) => {
+        if (!closed && !res.writableEnded) {
+          res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        }
+      };
+
+      try {
+        const aiStream = await ai.interactions.create({
+          model: COSMO_MODEL,
+          input: promptInput,
+          system_instruction: systemInstruction,
+          generation_config: { thinking_level: thinkingLevel },
+          stream: true,
+          store: false,
+        });
+
+        let hasText = false;
+        for await (const event of aiStream) {
+          if (closed) break;
+          if (event.event_type === 'step.delta' && event.delta?.type === 'text' && event.delta.text) {
+            hasText = true;
+            writeEvent({ type: 'delta', text: event.delta.text });
+          }
+        }
+
+        if (!closed) {
+          if (!hasText) {
+            writeEvent({ type: 'error', error: 'COSMO returned an empty response. Please try asking again.' });
+          } else {
+            writeEvent({ type: 'done', level: validLevel, speedMode: validSpeedMode });
+          }
+          res.end();
+        }
+      } catch (err) {
+        if (!closed) {
+          const { message: errMsg } = formatGeminiError(err);
+          writeEvent({ type: 'error', error: errMsg });
+          res.end();
+        }
+      }
+      return;
+    }
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: COSMO_MODEL,
+        input: promptInput,
+        system_instruction: systemInstruction,
+        generation_config: { thinking_level: thinkingLevel },
+        store: false,
+      });
+
+      const reply = interaction.output_text?.trim();
       if (!reply) {
         return res.status(502).json({ error: 'COSMO returned an empty response. Please try asking again.' });
       }
-      return res.json({ reply, level: validLevel });
+      return res.json({ reply, level: validLevel, speedMode: validSpeedMode });
     } catch (err) {
       const { status, message: errMsg } = formatGeminiError(err);
       return res.status(status).json({ error: errMsg });
@@ -675,6 +767,51 @@ Guidelines:
     } catch {
       return res.status(502).json({
         error: 'NASA Exoplanet Archive TAP endpoint did not respond in time. Please retry.',
+      });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 5. GLOBAL SPACE AGENCIES — Live Public Encyclopedia Lookup (ISRO, Roscosmos, ESA, CNSA, JAXA, etc.)
+  // ---------------------------------------------------------------------------
+  app.get('/api/agencies/discover', async (req, res) => {
+    const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim() : 'ISRO Chandrayaan-3';
+    const q = rawQuery.replace(/[^\p{L}\p{N}\s\-']/gu, '').slice(0, 80) || 'ISRO Chandrayaan-3';
+    const apiUrl =
+      `https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2` +
+      `&generator=search&gsrsearch=${encodeURIComponent(q + ' space mission')}` +
+      `&gsrlimit=6&prop=extracts|pageimages|info&inprop=url&exintro=1&explaintext=1&exchars=340&piprop=thumbnail&pithumbsize=520`;
+
+    try {
+      const response = await fetchWithTimeout(apiUrl, 9000);
+      if (!response.ok) {
+        return res.status(response.status).json({
+          error: `Global encyclopedia archive returned HTTP ${response.status}.`,
+        });
+      }
+      const payload = await response.json();
+      const pages = Array.isArray(payload?.query?.pages) ? payload.query.pages : [];
+      const items = pages
+        .sort((a: { index?: number }, b: { index?: number }) => (a.index ?? 99) - (b.index ?? 99))
+        .map((p: Record<string, unknown>) => {
+          const thumbObj = p.thumbnail as { source?: string } | undefined;
+          const thumb = typeof thumbObj?.source === 'string' && thumbObj.source.startsWith('https://') ? thumbObj.source : '';
+          const fullUrl = typeof p.fullurl === 'string' && p.fullurl.startsWith('https://') ? p.fullurl : '';
+          return {
+            pageId: Number(p.pageid) || 0,
+            title: sanitizeText(p.title, 140, 'Space Mission Record'),
+            summary: sanitizeText(p.extract, 450, ''),
+            imageUrl: thumb,
+            url: fullUrl,
+            source: 'Wikipedia Public Archive',
+          };
+        })
+        .filter((item: { summary: string }) => item.summary.length > 0);
+
+      return res.json({ query: q, items, source: 'Wikipedia Public Archive' });
+    } catch {
+      return res.status(502).json({
+        error: 'Global mission archive is temporarily unreachable. Please retry in a moment.',
       });
     }
   });

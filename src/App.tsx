@@ -10,6 +10,7 @@ import { TopNavBar } from './components/TopNavBar';
 import { WarpTransitOverlay } from './components/WarpTransitOverlay';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { SpaceshipBridge } from './components/SpaceshipBridge';
+import { JourneyMode } from './components/JourneyMode';
 import { CosmoAssistant } from './components/CosmoAssistant';
 import { SpaceAcademy } from './components/SpaceAcademy';
 import { SpaceMissions } from './components/SpaceMissions';
@@ -64,7 +65,7 @@ class ModuleErrorBoundary extends Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center bg-[#050811] px-6 py-12">
+        <div className="flex min-h-[calc(100dvh-3.5rem)] items-center justify-center bg-[#050811] px-6 py-12">
           <div className="w-full max-w-md rounded-xl border border-slate-800 bg-[#0b1222] p-6 text-center shadow-2xl">
             <p className="font-mono text-xs tracking-[0.2em] text-amber-400 uppercase">
               Deck Recovery Mode
@@ -91,7 +92,7 @@ class ModuleErrorBoundary extends Component<
 }
 
 const DeckFallback: React.FC = () => (
-  <div className="flex min-h-[calc(100vh-3.5rem)] flex-col items-center justify-center bg-[#050811] px-4 text-center">
+  <div className="flex min-h-[calc(100dvh-3.5rem)] flex-col items-center justify-center bg-[#050811] px-4 text-center">
     <div className="h-9 w-9 animate-spin rounded-full border-2 border-slate-800 border-t-cyan-400" />
     <p className="mt-4 font-display text-sm tracking-[0.16em] text-slate-300 uppercase">
       Initializing Simulation Deck
@@ -110,6 +111,8 @@ const CosmoverseShell: React.FC = () => {
     switch (activeDestination) {
       case 'bridge':
         return <SpaceshipBridge />;
+      case 'journey':
+        return <JourneyMode />;
       case 'solar-system':
         return <SolarSystemExplorer />;
       case 'galaxies':
@@ -139,16 +142,22 @@ const CosmoverseShell: React.FC = () => {
     }
   };
 
+  const isImmersiveJourney = activeDestination === 'journey';
+
   return (
-    <div className="min-h-screen bg-[#050811] text-slate-100 selection:bg-cyan-500/30 selection:text-cyan-100">
-      <TopNavBar />
+    <div className="min-h-[100dvh] overflow-x-clip bg-[#050811] text-slate-100 selection:bg-cyan-500/30 selection:text-cyan-100">
+      {!isImmersiveJourney && <TopNavBar />}
 
       <main className="relative">
         <ModuleErrorBoundary
           key={activeDestination}
           onReset={() => navigateTo('bridge', { skipTransit: true })}
         >
-          <Suspense fallback={<DeckFallback />}>{renderActiveDeck()}</Suspense>
+          {isImmersiveJourney ? (
+            <JourneyMode />
+          ) : (
+            <Suspense fallback={<DeckFallback />}>{renderActiveDeck()}</Suspense>
+          )}
         </ModuleErrorBoundary>
       </main>
 

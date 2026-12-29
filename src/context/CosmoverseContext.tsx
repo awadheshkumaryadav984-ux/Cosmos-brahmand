@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   AstronautProfileState,
   CosmoContext,
@@ -153,6 +153,7 @@ interface CosmoverseContextValue {
   updateJournalEntry: (id: string, updates: Partial<Pick<JournalEntry, 'title' | 'notes' | 'objectRef' | 'category'>>) => void;
   deleteJournalEntry: (id: string) => void;
   appendCosmoMessages: (msgs: CosmoMessage[]) => void;
+  updateCosmoMessage: (id: string, content: string) => void;
   clearCosmoHistory: () => void;
   importProfileJson: (jsonText: string) => { ok: boolean; error?: string };
   exportProfileJson: () => string;
@@ -163,6 +164,11 @@ const DESTINATION_META: Record<NavDestination, { label: string; distance: string
     label: 'Command Bridge',
     distance: 'Low Earth Orbit · 420 km altitude',
     fact: 'Orbital velocity in Low Earth Orbit is approximately 7.66 km/s — circling Earth every 92 minutes.',
+  },
+  journey: {
+    label: 'Journey Mode',
+    distance: 'Earth Orbit → Distant Galaxies',
+    fact: 'Scroll, pinch, or swipe to fly continuously across cosmic scales with no loading screens.',
   },
   'solar-system': {
     label: 'Solar System Explorer',
@@ -241,13 +247,19 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [cosmoQuickPrompt, setCosmoQuickPrompt] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [recentNotification, setRecentNotification] = useState<string | null>(null);
+  const pendingNotificationRef = useRef<string | null>(null);
 
-  // Persist profile cleanly to localStorage
+  // Persist profile cleanly to localStorage and flush any queued toast notification
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
     } catch {
       // Ignore storage quota errors gracefully
+    }
+    if (pendingNotificationRef.current) {
+      const msg = pendingNotificationRef.current;
+      pendingNotificationRef.current = null;
+      setRecentNotification(msg);
     }
   }, [profile]);
 
@@ -290,7 +302,7 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const addedXp = newlyCompleted.reduce((acc, item) => acc + item.xp, 0);
     const addedBadges = newlyCompleted.map((item) => item.badge).filter((b) => !draft.badges.includes(b));
-    setRecentNotification(`Mission Complete: ${newlyCompleted[0].title} (+${newlyCompleted[0].xp} XP)`);
+    pendingNotificationRef.current = `Mission Complete: ${newlyCompleted[0].title} (+${newlyCompleted[0].xp} XP)`;
 
     return {
       ...draft,
@@ -331,7 +343,7 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const prefersReducedMotion =
         typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-      if (options?.skipTransit || prefersReducedMotion || dest === activeDestination) {
+      if (options?.skipTransit || prefersReducedMotion || dest === activeDestination || dest === 'journey') {
         setActiveDestination(dest);
         setTransit(null);
         return;
@@ -475,7 +487,7 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const today = new Date().toISOString().slice(0, 10);
     setProfile((prev) => {
       if (prev.dailyChallengeCompletedDate === today) return prev;
-      setRecentNotification('Daily Exploration Challenge Completed (+75 XP)');
+      pendingNotificationRef.current = 'Daily Exploration Challenge Completed (+75 XP)';
       return {
         ...prev,
         xp: prev.xp + 75,
@@ -491,7 +503,7 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const updatedList = exists
           ? prev.creations.map((c) => (c.id === creation.id ? { ...creation, updatedAt: new Date().toISOString() } : c))
           : [creation, ...prev.creations];
-        setRecentNotification(exists ? `Updated "${creation.name}" in My Universe` : `Saved "${creation.name}" to My Universe (+40 XP)`);
+        pendingNotificationRef.current = exists ? `Updated "${creation.name}" in My Universe` : `Saved "${creation.name}" to My Universe (+40 XP)`;
         return checkAndAwardMissions({
           ...prev,
           xp: prev.xp + (exists ? 0 : 40),
@@ -546,7 +558,7 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const nextList = exists
           ? prev.savedDiscoveries.filter((d) => d.id !== disc.id)
           : [disc, ...prev.savedDiscoveries];
-        setRecentNotification(exists ? `Removed "${disc.title}" from Saved Discoveries` : `Bookmarked "${disc.title}" (+20 XP)`);
+        pendingNotificationRef.current = exists ? `Removed "${disc.title}" from Saved Discoveries` : `Bookmarked "${disc.title}" (+20 XP)`;
         return checkAndAwardMissions({
           ...prev,
           xp: prev.xp + (exists ? 0 : 20),
@@ -596,6 +608,13 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setProfile((prev) => ({
       ...prev,
       cosmoHistory: [...prev.cosmoHistory, ...msgs].slice(-40),
+    }));
+  }, []);
+
+  const updateCosmoMessage = useCallback((id: string, content: string) => {
+    setProfile((prev) => ({
+      ...prev,
+      cosmoHistory: prev.cosmoHistory.map((m) => (m.id === id ? { ...m, content } : m)),
     }));
   }, []);
 
@@ -674,6 +693,7 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       updateJournalEntry,
       deleteJournalEntry,
       appendCosmoMessages,
+      updateCosmoMessage,
       clearCosmoHistory,
       importProfileJson,
       exportProfileJson,
@@ -713,6 +733,7 @@ export const CosmoverseProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       updateJournalEntry,
       deleteJournalEntry,
       appendCosmoMessages,
+      updateCosmoMessage,
       clearCosmoHistory,
       importProfileJson,
       exportProfileJson,

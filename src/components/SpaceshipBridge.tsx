@@ -38,6 +38,13 @@ const BRIDGE_DESTINATIONS: {
   group: 'Explore' | 'Create & Learn' | 'Command';
 }[] = [
   {
+    id: 'journey',
+    title: 'Journey Mode',
+    subtitle: 'Continuous zero-loading flight from Earth to distant galaxies',
+    icon: Compass,
+    group: 'Explore',
+  },
+  {
     id: 'solar-system',
     title: 'Solar System Explorer',
     subtitle: 'Interactive 3D Sun, 8 planets, moons, rings & travel simulator',
@@ -96,14 +103,14 @@ const BRIDGE_DESTINATIONS: {
   {
     id: 'cosmo',
     title: 'COSMO AI Assistant',
-    subtitle: 'Context-aware Gemini astronomy teacher across 3 skill levels',
+    subtitle: 'Ultra-fast streaming science officer covering global space agencies & astrophysics',
     icon: MessageSquare,
     group: 'Command',
   },
   {
     id: 'discovery',
     title: 'Space Discovery Center',
-    subtitle: 'Real NASA APOD, Image Library & Caltech Exoplanet Archive',
+    subtitle: 'ISRO, Roscosmos, ESA, CNSA, JAXA, NASA & live public space archives',
     icon: Globe,
     group: 'Command',
   },
@@ -474,19 +481,27 @@ export const SpaceshipBridge: React.FC = () => {
             <div className="mt-6 flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={() => navigateTo('solar-system')}
-                className="inline-flex items-center gap-2 rounded-md bg-cyan-400 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-300 transition-colors cursor-pointer"
+                onClick={() => navigateTo('journey', { skipTransit: true })}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-md bg-cyan-400 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-300 transition-colors cursor-pointer"
               >
                 <Compass className="h-4 w-4" />
-                Launch Solar System
+                Start Journey
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('solar-system')}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-md border border-slate-600 bg-[#0b1326]/90 px-5 py-2.5 text-sm font-medium text-slate-100 hover:border-cyan-400/60 hover:text-white transition-colors cursor-pointer"
+              >
+                <Orbit className="h-4 w-4 text-cyan-400" />
+                Solar System
               </button>
               <button
                 type="button"
                 onClick={() => navigateTo('studio')}
-                className="inline-flex items-center gap-2 rounded-md border border-slate-600 bg-[#0b1326]/90 px-5 py-2.5 text-sm font-medium text-slate-100 hover:border-cyan-400/60 hover:text-white transition-colors cursor-pointer"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-md border border-slate-700 bg-[#0b1326]/80 px-5 py-2.5 text-sm font-medium text-slate-200 hover:border-cyan-400/60 hover:text-white transition-colors cursor-pointer"
               >
                 <Wand2 className="h-4 w-4 text-cyan-400" />
-                Open Creation Studio
+                Creation Studio
               </button>
             </div>
           </div>
@@ -571,7 +586,7 @@ export const SpaceshipBridge: React.FC = () => {
               </p>
             </div>
             <p className="font-mono text-xs text-slate-500">
-              12 Interactive Modules · Real-Time 3D WebGL & Gemini AI
+              13 Interactive Modules · Real-Time 3D WebGL &amp; COSMO AI
             </p>
           </div>
 

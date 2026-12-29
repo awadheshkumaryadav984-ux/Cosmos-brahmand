@@ -121,19 +121,18 @@ export const MissionDesigner: React.FC = () => {
   useEffect(() => {
     if (!launching) return;
     const timer = window.setInterval(() => {
-      setFlightProgress((prev) => {
-        if (prev >= 100) {
-          window.clearInterval(timer);
-          setLaunching(false);
-          setCompleted(true);
-          recordCustomMissionLaunch();
-          return 100;
-        }
-        return prev + 4;
-      });
+      setFlightProgress((prev) => (prev >= 100 ? 100 : Math.min(100, prev + 4)));
     }, 120);
     return () => window.clearInterval(timer);
-  }, [launching, recordCustomMissionLaunch]);
+  }, [launching]);
+
+  useEffect(() => {
+    if (launching && flightProgress >= 100) {
+      setLaunching(false);
+      setCompleted(true);
+      recordCustomMissionLaunch();
+    }
+  }, [launching, flightProgress, recordCustomMissionLaunch]);
 
   const currentPhaseIdx = Math.min(FLIGHT_PHASES.length - 1, Math.floor((flightProgress / 100) * FLIGHT_PHASES.length));
 
