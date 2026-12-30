@@ -1341,7 +1341,16 @@ Response rules:
   // ---------------------------------------------------------------------------
   const httpServer = http.createServer(app);
 
-  if (process.env.NODE_ENV !== 'production') {
+  const localDist = path.resolve(__dirname, 'dist');
+  const parentDist = path.resolve(__dirname, '../dist');
+  const distPath = fs.existsSync(localDist) ? localDist : parentDist;
+  const hasBuiltDist = fs.existsSync(path.join(distPath, 'index.html'));
+  const isBundledServer = path.basename(__filename) === 'server.js';
+  const useViteDev =
+    process.env.NODE_ENV !== 'production' &&
+    !(isBundledServer && hasBuiltDist && process.env.NODE_ENV !== 'development');
+
+  if (useViteDev) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
@@ -1353,9 +1362,6 @@ Response rules:
     });
     app.use(vite.middlewares);
   } else {
-    const localDist = path.resolve(__dirname, 'dist');
-    const parentDist = path.resolve(__dirname, '../dist');
-    const distPath = fs.existsSync(localDist) ? localDist : parentDist;
     app.use(
       express.static(distPath, {
         dotfiles: 'allow',
