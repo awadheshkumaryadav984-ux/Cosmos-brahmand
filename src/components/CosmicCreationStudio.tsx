@@ -11,8 +11,18 @@ import {
   AlertCircle,
   FolderKanban,
   Sparkles,
+  Upload,
+  Layers,
+  X,
 } from 'lucide-react';
 import { useCosmoverse } from '../context/CosmoverseContext';
+import { PlanetCutawayModal } from './PlanetCutawayModal';
+import {
+  createDirectionalAtmosphereMesh,
+  createPlanetaryTextureMaps,
+  createShadowedRingMesh,
+  resizeUploadedTextureToDataUrl,
+} from '../utils/planetBuilder';
 import {
   CreationType,
   CustomGalaxyConfig,
@@ -127,7 +137,11 @@ export const CosmicCreationStudio: React.FC = () => {
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiNote, setAiNote] = useState<string | null>(null);
+  const [cutawayOpen, setCutawayOpen] = useState(false);
+  const [texUploadError, setTexUploadError] = useState<string | null>(null);
 
+  const surfaceFileInputRef = useRef<HTMLInputElement | null>(null);
+  const ringFileInputRef = useRef<HTMLInputElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -217,8 +231,11 @@ export const CosmicCreationStudio: React.FC = () => {
     scene.add(subjectGroup);
 
     const orbitingNodes: { obj: THREE.Object3D; radius: number; speed: number; angle: number }[] = [];
+    const extraDisposableTex: THREE.Texture[] = [];
     let primaryMesh: THREE.Object3D | null = null;
+    let cloudLayerMesh: THREE.Mesh | null = null;
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const studioSunPos = keyLight.position.clone();
 
     if (mode === 'star') {
       const starTex = createProceduralPlanetTexture({
@@ -269,7 +286,7 @@ export const CosmicCreationStudio: React.FC = () => {
       subjectGroup.add(core, glow);
       primaryMesh = core;
     } else if (mode === 'planet') {
-      const tex = createProceduralPlanetTexture({
+      const maps = createPlanetaryTextureMaps({
         seed: 211 + Math.round(planetCfg.mountainHeight * 100 + planetCfg.waterCoverage * 50),
         baseColor: planetCfg.baseColor,
         secondaryColor: planetCfg.secondaryColor,
@@ -279,97 +296,136 @@ export const CosmicCreationStudio: React.FC = () => {
         craterDensity: planetCfg.craterDensity,
         cloudCoverage: planetCfg.cloudCoverage,
         cloudColor: planetCfg.cloudColor,
-        size: qualitySettings.textureSize,
+        width: profile.graphicsQuality === 'low' ? 256 : 384,
         maxAnisotropy: maxAniso,
       });
+      extraDisposableTex.push(maps.albedoMap, maps.bumpMap, maps.roughnessMap);
+      if (maps.nightMap) extraDisposableTex.push(maps.nightMap);
+      if (maps.cloudMap) extraDisposableTex.push(maps.cloudMap);
+
+      const planetMat = new THREE.MeshStandardMaterial({
+        map: maps.albedoMap,
+        bumpMap: maps.bumpMap,
+        bumpScale: 0.045 + planetCfg.mountainHeight * 0.06,
+        roughnessMap: maps.roughnessMap,
+        roughness: THREE.MathUtils.clamp(0.35 + planetCfg.terrainRoughness * 0.58, 0.25, 0.96),
+        metalness: planetCfg.surfaceStyle === 'ice' ? 0.2 : 0.06,
+        emissive: planetCfg.surfaceStyle === 'volcanic' ? '#ffffff' : '#000000',
+        emissiveMap: planetCfg.surfaceStyle === 'volcanic' && maps.nightMap ? maps.nightMap : null,
+        emissiveIntensity: planetCfg.surfaceStyle === 'volcanic' ? 1.1 : 0,
+      });
+
+      // Override surface albedo with user-uploaded custom equirectangular map if present
+      if (planetCfg.customTextureDataUrl) {
+        const loader = new THREE.TextureLoader();
+        loader.load(planetCfg.customTextureDataUrl, (loaded) => {
+          loaded.colorSpace = THREE.SRGBColorSpace;
+          loaded.wrapS = THREE.RepeatWrapping;
+          loaded.wrapT = THREE.ClampToEdgeWrapping;
+          loaded.anisotropy = maxAniso;
+          extraDisposableTex.push(loaded);
+          planetMat.map = loaded;
+          planetMat.needsUpdate = true;
+        });
+      }
 
       const planet = new THREE.Mesh(
         new THREE.SphereGeometry(planetCfg.size, qualitySettings.sphereSegments, qualitySettings.sphereSegments),
-        new THREE.MeshStandardMaterial({
-          map: tex,
-          roughness: THREE.MathUtils.clamp(0.35 + planetCfg.terrainRoughness * 0.58, 0.25, 0.96),
-          metalness: planetCfg.surfaceStyle === 'ice' ? 0.22 : 0.06,
-        })
+        planetMat
       );
       subjectGroup.add(planet);
       primaryMesh = planet;
 
-      // Atmosphere Shell
-      if (planetCfg.atmosphereDensity > 0.04) {
-        const atmos = new THREE.Mesh(
-          new THREE.SphereGeometry(planetCfg.size * 1.08, 32, 32),
-          new THREE.ShaderMaterial({
+      // Independent Rotating 3D Cloud Shell
+      if (maps.cloudMap && planetCfg.cloudCoverage > 0.06) {
+        cloudLayerMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(
+            planetCfg.size * 1.024,
+            qualitySettings.sphereSegments,
+            qualitySettings.sphereSegments
+          ),
+          new THREE.MeshStandardMaterial({
+            map: maps.cloudMap,
             transparent: true,
+            opacity: Math.min(0.88, 0.35 + planetCfg.cloudCoverage * 0.6),
             depthWrite: false,
-            side: THREE.BackSide,
-            blending: THREE.AdditiveBlending,
-            uniforms: {
-              uColor: { value: new THREE.Color(planetCfg.atmosphereColor) },
-              uDensity: { value: planetCfg.atmosphereDensity },
-            },
-            vertexShader: `
-              varying vec3 vN;
-              varying vec3 vV;
-              void main() {
-                vN = normalize(normalMatrix * normal);
-                vec4 mv = modelViewMatrix * vec4(position, 1.0);
-                vV = -mv.xyz;
-                gl_Position = projectionMatrix * mv;
-              }
-            `,
-            fragmentShader: `
-              uniform vec3 uColor;
-              uniform float uDensity;
-              varying vec3 vN;
-              varying vec3 vV;
-              void main() {
-                float rim = 1.0 - max(0.0, dot(normalize(vV), vN));
-                gl_FragColor = vec4(uColor, pow(rim, 2.7) * uDensity * 1.15);
-              }
-            `,
+            roughness: 0.92,
           })
+        );
+        subjectGroup.add(cloudLayerMesh);
+      }
+
+      // Sun-Directional Rayleigh Fresnel Atmosphere Shell
+      if (planetCfg.atmosphereDensity > 0.04) {
+        const atmos = createDirectionalAtmosphereMesh(
+          planetCfg.size * 1.09,
+          planetCfg.atmosphereColor,
+          studioSunPos,
+          planetCfg.atmosphereDensity * 1.15,
+          36
         );
         subjectGroup.add(atmos);
       }
 
-      // Planetary Rings
+      // Planetary Rings with REAL Analytic Planet Shadow Shader!
       if (planetCfg.hasRings) {
         const inner = planetCfg.size * 1.32;
         const outer = planetCfg.size * Math.max(1.6, planetCfg.ringSize);
-        const rGeo = new THREE.RingGeometry(inner, outer, 72);
-        const pAttr = rGeo.attributes.position;
-        const uAttr = rGeo.attributes.uv;
-        const v3 = new THREE.Vector3();
-        for (let i = 0; i < pAttr.count; i++) {
-          v3.fromBufferAttribute(pAttr, i);
-          uAttr.setXY(i, (v3.length() - inner) / (outer - inner), 0.5);
-        }
         const rTex = createProceduralRingTexture(planetCfg.ringColor, 88);
-        const ring = new THREE.Mesh(
-          rGeo,
-          new THREE.MeshStandardMaterial({
-            map: rTex,
-            transparent: true,
-            side: THREE.DoubleSide,
-            depthWrite: false,
-            roughness: 0.7,
-          })
-        );
+        extraDisposableTex.push(rTex);
+        const ring = createShadowedRingMesh({
+          innerRadius: inner,
+          outerRadius: outer,
+          ringTexture: rTex,
+          planetRadius: planetCfg.size,
+          sunWorldPos: studioSunPos,
+        });
         ring.rotation.x = Math.PI / 2 - 0.25;
         subjectGroup.add(ring);
+
+        if (planetCfg.customRingTextureDataUrl) {
+          const loader = new THREE.TextureLoader();
+          loader.load(planetCfg.customRingTextureDataUrl, (loaded) => {
+            loaded.colorSpace = THREE.SRGBColorSpace;
+            extraDisposableTex.push(loaded);
+            if (ring.material instanceof THREE.ShaderMaterial) {
+              ring.material.uniforms.uRingTex.value = loaded;
+            }
+          });
+        }
       }
 
-      // Moons
-      for (let m = 0; m < planetCfg.moonCount; m++) {
-        const moon = new THREE.Mesh(
-          new THREE.SphereGeometry(0.16 + (m % 2) * 0.08, 16, 16),
-          new THREE.MeshStandardMaterial({ color: m % 2 === 0 ? '#cbd5e1' : '#fcd34d', roughness: 0.85 })
-        );
-        const orbitR = planetCfg.size * (planetCfg.hasRings ? Math.max(2.1, planetCfg.ringSize + 0.35) : 1.75) + m * 0.72;
-        const angle = (m / Math.max(1, planetCfg.moonCount)) * Math.PI * 2;
-        moon.position.set(Math.cos(angle) * orbitR, (m - 1) * 0.25, Math.sin(angle) * orbitR);
-        subjectGroup.add(moon);
-        orbitingNodes.push({ obj: moon, radius: orbitR, speed: 0.75 / (1 + m * 0.25), angle });
+      // Realistic Textured Moons
+      if (planetCfg.moonCount > 0) {
+        const moonMaps = createPlanetaryTextureMaps({
+          seed: 707,
+          style: 'rocky',
+          baseColor: '#9ca3af',
+          secondaryColor: '#64748b',
+          craterDensity: 0.72,
+          width: 256,
+          maxAnisotropy: maxAniso,
+        });
+        extraDisposableTex.push(moonMaps.albedoMap, moonMaps.bumpMap, moonMaps.roughnessMap);
+
+        for (let m = 0; m < planetCfg.moonCount; m++) {
+          const moon = new THREE.Mesh(
+            new THREE.SphereGeometry(0.16 + (m % 2) * 0.08, 18, 18),
+            new THREE.MeshStandardMaterial({
+              map: moonMaps.albedoMap,
+              bumpMap: moonMaps.bumpMap,
+              bumpScale: 0.04,
+              roughness: 0.88,
+            })
+          );
+          const orbitR =
+            planetCfg.size * (planetCfg.hasRings ? Math.max(2.1, planetCfg.ringSize + 0.35) : 1.75) +
+            m * 0.72;
+          const angle = (m / Math.max(1, planetCfg.moonCount)) * Math.PI * 2;
+          moon.position.set(Math.cos(angle) * orbitR, (m - 1) * 0.25, Math.sin(angle) * orbitR);
+          subjectGroup.add(moon);
+          orbitingNodes.push({ obj: moon, radius: orbitR, speed: 0.75 / (1 + m * 0.25), angle });
+        }
       }
     } else if (mode === 'galaxy') {
       const count = Math.round(galaxyCfg.starCount * qualitySettings.starMultiplier);
@@ -587,6 +643,9 @@ export const CosmicCreationStudio: React.FC = () => {
     const scheduler = createLoopScheduler(renderer, isSoftwareGl, (delta) => {
       if (mode === 'planet' && primaryMesh) {
         primaryMesh.rotation.y += delta * planetCfg.rotationSpeed * 0.65;
+        if (cloudLayerMesh) {
+          cloudLayerMesh.rotation.y += delta * (planetCfg.rotationSpeed * 0.65 + 0.08);
+        }
       } else if (primaryMesh) {
         primaryMesh.rotation.y += delta * 0.16;
       }
@@ -607,6 +666,7 @@ export const CosmicCreationStudio: React.FC = () => {
       scheduler.stop();
       window.removeEventListener('resize', onResize);
       controls.dispose();
+      extraDisposableTex.forEach((t) => t.dispose());
       envTex.dispose();
       disposeSceneResources(scene);
       renderer.dispose();
@@ -1008,6 +1068,91 @@ export const CosmicCreationStudio: React.FC = () => {
                   </div>
                 )}
               </div>
+
+              {/* Custom Image / Texture Map Uploader */}
+              <div className="rounded-md border border-slate-800 bg-[#050811] p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-slate-200">Custom Surface Texture (2:1 Map)</span>
+                  {planetCfg.customTextureDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setPlanetCfg({ ...planetCfg, customTextureDataUrl: undefined })}
+                      className="inline-flex items-center gap-1 text-[10px] text-rose-300 hover:text-rose-200 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" /> Clear
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] leading-relaxed text-slate-400">
+                  Upload any equirectangular JPG/PNG/WebP planet map — auto-resized for smooth 3D playback &amp; offline saving.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => surfaceFileInputRef.current?.click()}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-950/30 px-3 py-1.5 text-[11px] font-medium text-cyan-200 hover:bg-cyan-950/60 cursor-pointer"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    {planetCfg.customTextureDataUrl ? 'Replace Surface Map' : 'Upload Surface Map'}
+                  </button>
+                  {planetCfg.hasRings && (
+                    <button
+                      type="button"
+                      onClick={() => ringFileInputRef.current?.click()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-slate-200 hover:border-cyan-400/50 cursor-pointer"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      {planetCfg.customRingTextureDataUrl ? 'Replace Ring Map' : 'Ring Map'}
+                    </button>
+                  )}
+                </div>
+                {planetCfg.hasRings && planetCfg.customRingTextureDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setPlanetCfg({ ...planetCfg, customRingTextureDataUrl: undefined })}
+                    className="text-[10px] text-rose-300 hover:text-rose-200 cursor-pointer"
+                  >
+                    Clear custom ring texture
+                  </button>
+                )}
+                <input
+                  ref={surfaceFileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setTexUploadError(null);
+                    try {
+                      const dataUrl = await resizeUploadedTextureToDataUrl(file, 1024, 512);
+                      setPlanetCfg((prev) => ({ ...prev, customTextureDataUrl: dataUrl }));
+                    } catch (err) {
+                      setTexUploadError(err instanceof Error ? err.message : 'Failed to load image.');
+                    }
+                  }}
+                />
+                <input
+                  ref={ringFileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setTexUploadError(null);
+                    try {
+                      const dataUrl = await resizeUploadedTextureToDataUrl(file, 512, 64);
+                      setPlanetCfg((prev) => ({ ...prev, customRingTextureDataUrl: dataUrl }));
+                    } catch (err) {
+                      setTexUploadError(err instanceof Error ? err.message : 'Failed to load ring image.');
+                    }
+                  }}
+                />
+                {texUploadError && <p className="text-[11px] text-rose-300">{texUploadError}</p>}
+              </div>
             </>
           )}
 
@@ -1348,7 +1493,30 @@ export const CosmicCreationStudio: React.FC = () => {
           </p>
           <h2 className="mt-0.5 font-display text-2xl font-bold text-white">{activeName}</h2>
         </div>
+
+        {mode === 'planet' && (
+          <button
+            type="button"
+            onClick={() => setCutawayOpen(true)}
+            className="absolute right-4 top-4 z-10 inline-flex items-center gap-1.5 rounded-md border border-amber-500/45 bg-[#191308]/90 px-3 py-2 text-xs font-medium text-amber-200 hover:border-amber-400 hover:text-white cursor-pointer"
+          >
+            <Layers className="h-3.5 w-3.5 text-amber-400" />
+            Interior Cutaway
+          </button>
+        )}
       </div>
+
+      <PlanetCutawayModal
+        open={cutawayOpen && mode === 'planet'}
+        onClose={() => setCutawayOpen(false)}
+        planetId={planetCfg.surfaceStyle}
+        planetName={planetCfg.name}
+        style={planetCfg.surfaceStyle}
+        baseColor={planetCfg.baseColor}
+        secondaryColor={planetCfg.secondaryColor}
+        customTextureDataUrl={planetCfg.customTextureDataUrl}
+        graphicsQuality={profile.graphicsQuality}
+      />
     </div>
   );
 };

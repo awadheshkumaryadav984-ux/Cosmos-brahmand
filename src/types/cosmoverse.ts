@@ -150,6 +150,8 @@ export interface CustomPlanetConfig {
   mountainHeight: number;
   craterDensity: number;
   terrainRoughness: number;
+  customTextureDataUrl?: string;
+  customRingTextureDataUrl?: string;
   scientificNotes?: string;
 }
 
