@@ -15,30 +15,39 @@ import {
   RotateCcw,
   FastForward,
   Info,
+  Layers,
 } from 'lucide-react';
 import { SOLAR_SYSTEM_BODIES } from '../data/solarSystemData';
 import { useCosmoverse } from '../context/CosmoverseContext';
 import { CelestialBodyData } from '../types/cosmoverse';
+import { PlanetCutawayModal } from './PlanetCutawayModal';
+import {
+  createAsteroidBelt,
+  createDayNightPlanetMaterial,
+  createDirectionalAtmosphereMesh,
+  createPlanetaryTextureMaps,
+  createShadowedRingMesh,
+  PlanetVisualStyle,
+} from '../utils/planetBuilder';
 import {
   attachStudioEnvironment,
   createLoopScheduler,
-  createProceduralPlanetTexture,
   createProceduralRingTexture,
   createSpaceRenderer,
   createStarfieldPoints,
   disposeSceneResources,
 } from '../utils/threeHelpers';
 
-const PLANET_STYLE_MAP: Record<string, 'sun' | 'rocky' | 'desert' | 'earth' | 'mars' | 'jupiter' | 'saturn' | 'ice' | 'ocean'> = {
+const PLANET_STYLE_MAP: Record<string, PlanetVisualStyle> = {
   sun: 'sun',
-  mercury: 'rocky',
-  venus: 'desert',
+  mercury: 'mercury',
+  venus: 'venus',
   earth: 'earth',
   mars: 'mars',
   jupiter: 'jupiter',
   saturn: 'saturn',
-  uranus: 'ice',
-  neptune: 'ocean',
+  uranus: 'uranus',
+  neptune: 'neptune',
 };
 
 export const SolarSystemExplorer: React.FC = () => {
@@ -65,6 +74,7 @@ export const SolarSystemExplorer: React.FC = () => {
   const [timeScale, setTimeScale] = useState(1);
   const [paused, setPaused] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [cutawayOpen, setCutawayOpen] = useState(false);
 
   // Travel-to-planet cinematic flight state
   const [travelState, setTravelState] = useState<{
@@ -201,6 +211,8 @@ export const SolarSystemExplorer: React.FC = () => {
       data: CelestialBodyData;
       pivot: THREE.Group;
       mesh: THREE.Mesh;
+      cloudMesh?: THREE.Mesh;
+      ringMesh?: THREE.Mesh;
       orbitLine?: THREE.Line;
       moonGroup?: THREE.Group;
       angle: number;
@@ -208,21 +220,33 @@ export const SolarSystemExplorer: React.FC = () => {
 
     const bodyNodes: BodyNode[] = [];
     const clickableMeshes: THREE.Object3D[] = [];
+    const disposableTextures: THREE.Texture[] = [];
+    const sunWorldPos = new THREE.Vector3(0, 0, 0);
+
+    // Main Asteroid Belt between Mars (r=16) and Jupiter (r=22)
+    const asteroidCount =
+      profile.graphicsQuality === 'low' ? 450 : profile.graphicsQuality === 'high' ? 1200 : 850;
+    const asteroidBelt = createAsteroidBelt(asteroidCount, 17.6, 19.6, 2026);
+    scene.add(asteroidBelt);
 
     SOLAR_SYSTEM_BODIES.forEach((body, idx) => {
       const pivot = new THREE.Group();
       scene.add(pivot);
 
       const style = PLANET_STYLE_MAP[body.id] || 'rocky';
-      const tex = createProceduralPlanetTexture({
+      const maps = createPlanetaryTextureMaps({
         seed: 50 + idx * 97,
         baseColor: body.primaryColor,
         secondaryColor: body.secondaryColor,
         style,
-        cloudCoverage: body.id === 'earth' ? 0.55 : body.id === 'venus' ? 0.75 : 0,
-        size: qualitySettings.textureSize,
+        cloudCoverage: body.id === 'earth' ? 0.52 : body.id === 'venus' ? 0.85 : 0,
+        cloudColor: body.id === 'venus' ? '#fde68a' : '#f8fafc',
+        width: profile.graphicsQuality === 'low' ? 256 : 384,
         maxAnisotropy: maxAniso,
       });
+      disposableTextures.push(maps.albedoMap, maps.bumpMap, maps.roughnessMap);
+      if (maps.nightMap) disposableTextures.push(maps.nightMap);
+      if (maps.cloudMap) disposableTextures.push(maps.cloudMap);
 
       const geo = new THREE.SphereGeometry(
         body.visualRadius,
@@ -230,20 +254,59 @@ export const SolarSystemExplorer: React.FC = () => {
         qualitySettings.sphereSegments
       );
 
-      const mat =
-        body.id === 'sun'
-          ? new THREE.MeshBasicMaterial({ map: tex })
-          : new THREE.MeshStandardMaterial({
-              map: tex,
-              roughness: body.type === 'Terrestrial Planet' ? 0.78 : 0.55,
-              metalness: 0.06,
-            });
+      let mat: THREE.Material;
+      if (body.id === 'sun') {
+        mat = new THREE.MeshBasicMaterial({ map: maps.albedoMap });
+      } else if (body.id === 'earth' && maps.nightMap) {
+        // Custom GLSL Earth day/night terminator, ocean specular glint & night-side city lights
+        mat = createDayNightPlanetMaterial({
+          albedoMap: maps.albedoMap,
+          nightMap: maps.nightMap,
+          atmosphereColor: body.atmosphereColor || '#38bdf8',
+          sunWorldPos,
+        });
+      } else {
+        mat = new THREE.MeshStandardMaterial({
+          map: maps.albedoMap,
+          bumpMap: maps.bumpMap,
+          bumpScale:
+            body.id === 'mercury' || body.id === 'mars'
+              ? 0.08
+              : body.type === 'Terrestrial Planet'
+                ? 0.05
+                : 0.015,
+          roughnessMap: maps.roughnessMap,
+          roughness: body.type === 'Terrestrial Planet' ? 0.9 : 0.62,
+          metalness: body.type === 'Terrestrial Planet' ? 0.08 : 0.04,
+        });
+      }
 
       const mesh = new THREE.Mesh(geo, mat);
       mesh.rotation.z = THREE.MathUtils.degToRad(body.axialTiltDeg);
       mesh.userData.bodyId = body.id;
       pivot.add(mesh);
       clickableMeshes.push(mesh);
+
+      // Independent Rotating 3D Cloud Shell (Earth & Venus)
+      let cloudMesh: THREE.Mesh | undefined;
+      if (maps.cloudMap && (body.id === 'earth' || body.id === 'venus')) {
+        cloudMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(
+            body.visualRadius * 1.022,
+            qualitySettings.sphereSegments,
+            qualitySettings.sphereSegments
+          ),
+          new THREE.MeshStandardMaterial({
+            map: maps.cloudMap,
+            transparent: true,
+            opacity: body.id === 'venus' ? 0.68 : 0.85,
+            depthWrite: false,
+            roughness: 0.92,
+            metalness: 0.0,
+          })
+        );
+        mesh.add(cloudMesh);
+      }
 
       // Sun solar corona glow shell
       if (body.id === 'sun') {
@@ -275,63 +338,64 @@ export const SolarSystemExplorer: React.FC = () => {
             }
           `,
         });
-        const corona = new THREE.Mesh(new THREE.SphereGeometry(body.visualRadius * 1.24, 32, 32), coronaMat);
+        const corona = new THREE.Mesh(new THREE.SphereGeometry(body.visualRadius * 1.28, 32, 32), coronaMat);
         mesh.add(corona);
       }
 
-      // Planetary Atmosphere Halo
+      // Sun-Directional Rayleigh Fresnel Atmosphere Halo
       if (body.atmosphereColor && body.id !== 'sun') {
-        const halo = new THREE.Mesh(
-          new THREE.SphereGeometry(body.visualRadius * 1.07, 24, 24),
-          new THREE.MeshBasicMaterial({
-            color: body.atmosphereColor,
-            transparent: true,
-            opacity: 0.14,
-            side: THREE.BackSide,
-            depthWrite: false,
-            blending: THREE.AdditiveBlending,
-          })
+        const halo = createDirectionalAtmosphereMesh(
+          body.visualRadius * 1.085,
+          body.atmosphereColor,
+          sunWorldPos,
+          body.id === 'earth' ? 0.85 : body.id === 'venus' ? 0.72 : 0.55,
+          32
         );
         mesh.add(halo);
       }
 
-      // Planetary Rings (Saturn & Uranus)
+      // Planetary Rings with REAL Analytic Ray-Sphere Planet Shadow Shader!
+      let ringMesh: THREE.Mesh | undefined;
       if (body.hasRings && body.ringInner && body.ringOuter) {
-        const ringGeo = new THREE.RingGeometry(body.ringInner, body.ringOuter, 72);
-        const posAttr = ringGeo.attributes.position;
-        const uvAttr = ringGeo.attributes.uv;
-        const v3 = new THREE.Vector3();
-        for (let i = 0; i < posAttr.count; i++) {
-          v3.fromBufferAttribute(posAttr, i);
-          const u = (v3.length() - body.ringInner) / (body.ringOuter - body.ringInner);
-          uvAttr.setXY(i, u, 0.5);
-        }
         const ringTex = createProceduralRingTexture(body.ringColor || '#e2d5b5', idx * 33 + 7);
-        const ringMesh = new THREE.Mesh(
-          ringGeo,
-          new THREE.MeshStandardMaterial({
-            map: ringTex,
-            transparent: true,
-            side: THREE.DoubleSide,
-            roughness: 0.72,
-            depthWrite: false,
-          })
-        );
-        ringMesh.rotation.x = Math.PI / 2;
+        disposableTextures.push(ringTex);
+        ringMesh = createShadowedRingMesh({
+          innerRadius: body.ringInner,
+          outerRadius: body.ringOuter,
+          ringTexture: ringTex,
+          planetRadius: body.visualRadius,
+          sunWorldPos,
+        });
         mesh.add(ringMesh);
       }
 
-      // Moons for Earth, Mars, Jupiter, Saturn, Neptune
+      // Realistic Cratered / Icy Textured Moons
       let moonGroup: THREE.Group | undefined;
       if (body.notableMoons.length > 0) {
         moonGroup = new THREE.Group();
         const count = Math.min(body.notableMoons.length, 4);
+        const moonMaps = createPlanetaryTextureMaps({
+          seed: 901 + idx * 41,
+          style: body.id === 'jupiter' ? 'ice' : 'rocky',
+          baseColor: body.id === 'saturn' ? '#d4b483' : '#9ca3af',
+          secondaryColor: body.id === 'jupiter' ? '#e0f2fe' : '#64748b',
+          craterDensity: 0.75,
+          width: 256,
+          maxAnisotropy: maxAniso,
+        });
+        disposableTextures.push(moonMaps.albedoMap, moonMaps.bumpMap, moonMaps.roughnessMap);
+
         for (let m = 0; m < count; m++) {
           const moonSize = Math.max(0.11, body.visualRadius * 0.14);
-          const moonOrbit = body.visualRadius * (1.55 + m * 0.45) + (body.hasRings ? 1.8 : 0);
+          const moonOrbit = body.visualRadius * (1.6 + m * 0.48) + (body.hasRings ? 1.85 : 0);
           const moonMesh = new THREE.Mesh(
-            new THREE.SphereGeometry(moonSize, 14, 14),
-            new THREE.MeshStandardMaterial({ color: m % 2 === 0 ? '#cbd5e1' : '#fcd34d', roughness: 0.85 })
+            new THREE.SphereGeometry(moonSize, 18, 18),
+            new THREE.MeshStandardMaterial({
+              map: moonMaps.albedoMap,
+              bumpMap: moonMaps.bumpMap,
+              bumpScale: 0.04,
+              roughness: 0.88,
+            })
           );
           const mAngle = (m / count) * Math.PI * 2;
           moonMesh.position.set(Math.cos(mAngle) * moonOrbit, (m - 1) * 0.12, Math.sin(mAngle) * moonOrbit);
@@ -371,6 +435,8 @@ export const SolarSystemExplorer: React.FC = () => {
         data: body,
         pivot,
         mesh,
+        cloudMesh,
+        ringMesh,
         orbitLine,
         moonGroup,
         angle: initialAngle,
@@ -427,6 +493,10 @@ export const SolarSystemExplorer: React.FC = () => {
     const scheduler = createLoopScheduler(renderer, isSoftwareGl, (delta) => {
       const speedFactor = pausedRef.current ? 0 : timeScaleRef.current;
 
+      if (speedFactor > 0) {
+        asteroidBelt.rotation.y += delta * 0.018 * speedFactor;
+      }
+
       for (const node of bodyNodes) {
         if (node.data.orbitRadius > 0 && speedFactor > 0) {
           node.angle += delta * node.data.orbitSpeed * 0.22 * speedFactor;
@@ -438,6 +508,12 @@ export const SolarSystemExplorer: React.FC = () => {
         }
 
         node.mesh.rotation.y += delta * node.data.rotationSpeed * (pausedRef.current ? 0.15 : 0.8);
+        if (node.cloudMesh) {
+          node.cloudMesh.rotation.y += delta * 0.09;
+        }
+        if (node.ringMesh && node.ringMesh.material instanceof THREE.ShaderMaterial) {
+          node.ringMesh.material.uniforms.uPlanetCenter.value.copy(node.pivot.position);
+        }
 
         if (node.orbitLine) {
           const isEducational = viewModeRef.current === 'educational';
@@ -496,6 +572,7 @@ export const SolarSystemExplorer: React.FC = () => {
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('resize', onResize);
       controls.dispose();
+      disposableTextures.forEach((t) => t.dispose());
       envTex.dispose();
       disposeSceneResources(scene);
       renderer.dispose();
@@ -519,6 +596,14 @@ export const SolarSystemExplorer: React.FC = () => {
 
       {/* Top-Right Compact Inspection Trigger (when info panel is closed) */}
       <div className="absolute right-4 top-4 z-10 flex items-center gap-2 sm:right-6 sm:top-5">
+        <button
+          type="button"
+          onClick={() => setCutawayOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/45 bg-[#191308]/92 px-3 py-2 text-xs font-medium text-amber-200 hover:border-amber-400 hover:text-white cursor-pointer"
+        >
+          <Layers className="h-3.5 w-3.5 text-amber-400" />
+          <span className="hidden sm:inline">Interior Cutaway</span>
+        </button>
         <button
           type="button"
           onClick={() => setCompareOpen(true)}
@@ -568,6 +653,14 @@ export const SolarSystemExplorer: React.FC = () => {
               >
                 <Navigation className="h-3.5 w-3.5" />
                 Travel to {selectedBody.name}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCutawayOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/45 bg-amber-950/35 px-3 py-2 font-medium text-amber-200 hover:border-amber-400 cursor-pointer"
+              >
+                <Layers className="h-3.5 w-3.5 text-amber-400" />
+                3D Interior
               </button>
               <button
                 type="button"
@@ -945,6 +1038,17 @@ export const SolarSystemExplorer: React.FC = () => {
           </div>
         </div>
       )}
+
+      <PlanetCutawayModal
+        open={cutawayOpen}
+        onClose={() => setCutawayOpen(false)}
+        planetId={selectedBody.id}
+        planetName={selectedBody.name}
+        style={PLANET_STYLE_MAP[selectedBody.id] || 'rocky'}
+        baseColor={selectedBody.primaryColor}
+        secondaryColor={selectedBody.secondaryColor}
+        graphicsQuality={profile.graphicsQuality}
+      />
     </div>
   );
 };
